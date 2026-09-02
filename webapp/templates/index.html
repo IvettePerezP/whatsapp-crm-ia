@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Panel del Negocio</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 40px auto; background: #f7f7f8; padding: 0 16px; }
+    h1 { font-size: 22px; }
+    h2 { font-size: 18px; margin-top: 40px; border-top: 1px solid #ddd; padding-top: 24px; }
+    table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid #eee; vertical-align: middle; }
+    th { background: #222; color: white; }
+    input, textarea, select { padding: 4px; font-family: inherit; }
+    input[type="number"] { width: 80px; }
+    input[type="text"] { width: 140px; }
+    button { padding: 6px 12px; cursor: pointer; border: none; border-radius: 4px; background: #2563eb; color: white; margin: 2px; }
+    button.sec { background: #6b7280; }
+    button.del { background: #dc2626; }
+    #nuevo { margin-top: 20px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .card { background: white; border-radius: 8px; padding: 20px; }
+    .card textarea { width: 100%; box-sizing: border-box; height: 160px; }
+    .card input[type="text"] { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+    #preview { white-space: pre-wrap; background: #f0f0f0; padding: 14px; border-radius: 6px; margin-top: 14px; font-size: 14px; }
+    label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; margin-top: 12px; }
+    .foto { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #eee; }
+    .oferta { color: #b45309; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>📦 Panel de Inventario</h1>
+  <table id="tabla">
+    <thead>
+      <tr>
+        <th>Foto</th><th>Producto</th><th>Precio</th><th>Oferta</th><th>Precio oferta</th>
+        <th>Unidad</th><th>Stock aprox</th><th>Disponible</th><th>Opciones</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <div id="nuevo">
+    <input type="text" id="n_nombre" placeholder="Nombre producto">
+    <input type="number" id="n_precio" placeholder="Precio">
+    <input type="number" id="n_precio_oferta" placeholder="Precio oferta">
+    <select id="n_en_oferta"><option value="false">Sin oferta</option><option value="true">En oferta</option></select>
+    <input type="text" id="n_unidad" placeholder="kg / pieza">
+    <input type="number" id="n_stock" placeholder="Stock">
+    <input type="text" id="n_opciones" placeholder="con sal, sin sal, manteca, delgado...">
+    <button onclick="crearProducto()">Agregar producto</button>
+  </div>
+
+  <h2>📣 Publicar "mensaje del día" a clientes</h2>
+  <div class="card">
+    <label>Nombre del negocio (aparece en el mensaje)</label>
+    <input type="text" id="cfg_nombre" placeholder="Carnicería El Campesino">
+
+    <label>Dirección del negocio (aparece al final del mensaje)</label>
+    <input type="text" id="cfg_direccion" placeholder="Calle, número, colonia, ciudad">
+
+    <label>Día de la semana</label>
+    <input type="text" id="md_dia" placeholder="lunes">
+
+    <label>Lo que se ofrece hoy (se llena automático desde el inventario, puedes editarlo)</label>
+    <textarea id="md_ofertas"></textarea>
+
+    <button onclick="cargarSugerido()">↻ Rellenar automático desde inventario</button>
+    <button onclick="generarPreview()">Ver mensaje final</button>
+    <button onclick="guardarMensajeDia(false)">Solo guardar (sin enviar)</button>
+    <button onclick="guardarMensajeDia(true)" style="background:#15803d">▶ Publicar a clientes</button>
+
+    <div id="preview">El preview del mensaje aparecerá aquí...</div>
+  </div>
+
+  <h2>👥 Contactos de difusión (clientes que reciben las ofertas)</h2>
+  <div class="card">
+    <div id="nuevo">
+      <input type="text" id="c_numero" placeholder="+52XXXXXXXXXX">
+      <input type="text" id="c_nombre" placeholder="Nombre">
+      <button onclick="crearContacto()">Agregar contacto</button>
+    </div>
+    <table id="tabla_contactos">
+      <thead>
+        <tr><th>Número</th><th>Nombre</th><th>Activo</th><th>Opt-in</th><th></th></tr>
+      </thead>
+      <tbody id="tbody_contactos"></tbody>
+    </table>
+  </div>
+
+  <script>
+    async function cargarProductos() {
+      const res = await fetch('/api/productos');
+      const productos = await res.json();
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = '';
+      productos.forEach(p => {
+        const opciones = Array.isArray(p.opciones) ? p.opciones.join(', ') : '';
+        const tr = document.createElement('tr');
+        const precioMostrado = p.en_oferta && p.precio_oferta ? `<span class="oferta">$${p.precio_oferta}</span> <s>$${p.precio}</s>` : `$${p.precio}`;
+        tr.innerHTML = `
+          <td>
+            <img class="foto" src="${p.foto_url || '/static/icon-192.png'}" alt="${p.nombre}">
+            <input type="file" accept="image/*" id="foto-${p.id}" style="display:none">
+            <button class="sec" onclick="subirFoto(${p.id})">📷</button>
+          </td>
+          <td>${p.nombre}</td>
+          <td><input type="number" step="0.01" value="${p.precio}" id="precio-${p.id}"></td>
+          <td><select id="oferta-${p.id}">
+            <option value="false" ${!p.en_oferta ? 'selected' : ''}>No</option>
+            <option value="true" ${p.en_oferta ? 'selected' : ''}>Sí 🔥</option>
+          </select></td>
+          <td><input type="number" step="0.01" value="${p.precio_oferta ?? ''}" id="precio_oferta-${p.id}"></td>
+          <td>${p.unidad}</td>
+          <td><input type="number" step="0.1" value="${p.stock_disponible ?? ''}" id="stock-${p.id}"></td>
+          <td><select id="disp-${p.id}">
+            <option value="true" ${p.disponible ? 'selected' : ''}>Sí</option>
+            <option value="false" ${!p.disponible ? 'selected' : ''}>No</option>
+          </select></td>
+          <td><input type="text" value="${opciones}" id="opciones-${p.id}" style="width:150px"></td>
+          <td><button onclick="guardar(${p.id})">Guardar</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function guardar(id) {
+      const precio = parseFloat(document.getElementById(`precio-${id}`).value);
+      const precio_oferta = parseFloat(document.getElementById(`precio_oferta-${id}`).value);
+      const en_oferta = document.getElementById(`oferta-${id}`).value === 'true';
+      const stock = parseFloat(document.getElementById(`stock-${id}`).value);
+      const disponible = document.getElementById(`disp-${id}`).value === 'true';
+      const opciones = document.getElementById(`opciones-${id}`).value.split(',').map(s => s.trim()).filter(Boolean);
+      await fetch(`/api/productos/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ precio, precio_oferta, en_oferta, stock_disponible: stock, disponible, opciones })
+      });
+      alert('Actualizado ✅');
+    }
+
+    async function subirFoto(id) {
+      const input = document.getElementById(`foto-${id}`);
+      input.click();
+      input.onchange = async () => {
+        const fd = new FormData();
+        fd.append('foto', input.files[0]);
+        await fetch(`/api/productos/${id}/foto`, { method: 'POST', body: fd });
+        cargarProductos();
+      };
+    }
+
+    async function crearProducto() {
+      const nombre = document.getElementById('n_nombre').value;
+      const precio = parseFloat(document.getElementById('n_precio').value);
+      const precio_oferta = parseFloat(document.getElementById('n_precio_oferta').value);
+      const en_oferta = document.getElementById('n_en_oferta').value === 'true';
+      const unidad = document.getElementById('n_unidad').value || 'kg';
+      const stock = parseFloat(document.getElementById('n_stock').value);
+      const opciones = document.getElementById('n_opciones').value.split(',').map(s => s.trim()).filter(Boolean);
+      if (!nombre || !precio) return alert('Falta nombre o precio');
+      await fetch('/api/productos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre, precio, precio_oferta, en_oferta, unidad, stock_disponible: stock, opciones })
+      });
+      cargarProductos();
+    }
+
+    async function cargarContactos() {
+      const res = await fetch('/api/contactos');
+      const contactos = await res.json();
+      const tbody = document.getElementById('tbody_contactos');
+      tbody.innerHTML = '';
+      contactos.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${c.numero_whatsapp}</td>
+          <td>${c.nombre || ''}</td>
+          <td><select id="cact-${c.id}">
+            <option value="true" ${c.activo ? 'selected' : ''}>Sí</option>
+            <option value="false" ${!c.activo ? 'selected' : ''}>No</option>
+          </select></td>
+          <td><select id="copt-${c.id}">
+            <option value="true" ${c.opt_in ? 'selected' : ''}>Sí</option>
+            <option value="false" ${!c.opt_in ? 'selected' : ''}>No</option>
+          </select></td>
+          <td>
+            <button onclick="guardarContacto(${c.id})">Guardar</button>
+            <button class="del" onclick="eliminarContacto(${c.id})">✕</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function guardarContacto(id) {
+      const activo = document.getElementById(`cact-${id}`).value === 'true';
+      const opt_in = document.getElementById(`copt-${id}`).value === 'true';
+      await fetch(`/api/contactos/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ activo, opt_in })
+      });
+      alert('Contacto actualizado ✅');
+    }
+
+    async function eliminarContacto(id) {
+      await fetch(`/api/contactos/${id}`, { method: 'DELETE' });
+      cargarContactos();
+    }
+
+    async function crearContacto() {
+      const numero_whatsapp = document.getElementById('c_numero').value;
+      const nombre = document.getElementById('c_nombre').value;
+      if (!numero_whatsapp) return alert('Falta número');
+      await fetch('/api/contactos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ numero_whatsapp, nombre, activo: true, opt_in: true })
+      });
+      cargarContactos();
+    }
+
+    async function cargarConfiguracion() {
+      const res = await fetch('/api/configuracion');
+      const cfg = await res.json();
+      document.getElementById('cfg_nombre').value = cfg.nombre_negocio || '';
+      document.getElementById('cfg_direccion').value = cfg.direccion_negocio || '';
+    }
+
+    async function guardarConfiguracion() {
+      const nombre_negocio = document.getElementById('cfg_nombre').value;
+      const direccion_negocio = document.getElementById('cfg_direccion').value;
+      await fetch('/api/configuracion', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nombre_negocio, direccion_negocio })
+      });
+      alert('Datos del negocio guardados ✅');
+    }
+
+    async function cargarSugerido() {
+      const res = await fetch('/api/mensaje-dia/sugerido');
+      const data = await res.json();
+      document.getElementById('md_dia').value = data.dia_semana;
+      document.getElementById('md_ofertas').value = data.cuerpo_ofertas;
+    }
+
+    function generarPreview() {
+      const nombre = document.getElementById('cfg_nombre').value || '[nombre del negocio]';
+      const direccion = document.getElementById('cfg_direccion').value || '[dirección]';
+      const dia = document.getElementById('md_dia').value || '[día]';
+      const ofertas = document.getElementById('md_ofertas').value || '[ofertas]';
+      const texto = `¡Feliz ${dia}! 🥩 ${nombre} les ofrece:\n\n${ofertas}\n\n📍 Estamos ubicados en ${direccion}`;
+      document.getElementById('preview').textContent = texto;
+    }
+
+    async function guardarMensajeDia(publicar) {
+      const dia_semana = document.getElementById('md_dia').value;
+      const cuerpo_ofertas = document.getElementById('md_ofertas').value;
+      if (!dia_semana || !cuerpo_ofertas) return alert('Falta el día o las ofertas');
+      const res = await fetch('/api/mensaje-dia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dia_semana, cuerpo_ofertas, publicar })
+      });
+      const data = await res.json();
+      document.getElementById('preview').textContent = data.texto_completo;
+
+      let mensaje = publicar
+        ? 'Mensaje guardado y ENVIADO a la campaña ✅ (n8n lo difunde por lotes).'
+        : 'Mensaje guardado ✅ (aún sin enviar, usa "Publicar a clientes" cuando quieras).';
+      if (data.facebook) {
+        mensaje += data.facebook.publicado
+          ? '\n\n📘 Publicado en Facebook también ✅'
+          : `\n\n📘 No se publicó en Facebook: ${data.facebook.motivo}`;
+      }
+      alert(mensaje);
+    }
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js');
+      });
+    }
+
+    cargarProductos();
+    cargarContactos();
+    cargarConfiguracion();
+  </script>
+</body>
+</html>

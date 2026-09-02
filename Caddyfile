@@ -1,0 +1,11 @@
+# Panel web (Flask) — instalable como PWA en Android
+${WEBAPP_DOMAIN} {
+	reverse_proxy webapp:5000
+	encode gzip
+}
+
+# n8n (orquestador de agentes Gemini y WhatsApp)
+${N8N_DOMAIN} {
+	reverse_proxy n8n:5678
+	encode gzip
+}

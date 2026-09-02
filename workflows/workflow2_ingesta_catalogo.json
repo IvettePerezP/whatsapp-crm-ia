@@ -1,0 +1,106 @@
+{
+  "name": "02 - Ingesta de catalogo (Meta webhook)",
+  "nodes": [
+    {
+      "parameters": { "path": "meta-webhook", "httpMethod": "POST", "responseMode": "onReceived" },
+      "name": "Webhook Meta (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extrae el mensaje del payload estandar de Meta.\nconst body = $input.first().json.body;\nconst value = body.entry?.[0]?.changes?.[0]?.value;\nconst msg = value?.messages?.[0];\nif (!msg) return [];\nreturn [{ json: {\n  from: msg.from,\n  message_id: msg.id,\n  texto: msg.text?.body || '',\n  nombre_contacto: value.contacts?.[0]?.profile?.name || ''\n} }];"
+      },
+      "name": "Extraer mensaje (codigo)",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "conditions": { "string": [ { "value1": "={{ $json.from }}", "value2": "={{ $env.NUMERO_DUENO.replace('+','') }}" } ] }
+      },
+      "name": "IF es el dueno",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst prompt = fs.readFileSync('/prompts/agente_parser.txt', 'utf8');\nreturn [{ json: { ...$input.first().json, prompt_completo: prompt } }];"
+      },
+      "name": "Cargar prompt parser",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [780, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{\"text\": $node[\"Cargar prompt parser\"].json.prompt_completo + '\\n\\nMENSAJE: ' + $json.texto }] }]\n}"
+      },
+      "name": "Gemini Agente Parser",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [900, 220]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Convierte la respuesta de Gemini (texto) en el JSON del agente.\nconst raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || $input.first().json.text || '';\nconst limpiado = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\ntry {\n  const parsed = JSON.parse(limpiado);\n  return [{ json: { productos_json: parsed } }];\n} catch (e) {\n  return [{ json: { productos_json: [], error: 'JSON invalido de Gemini: ' + e.message } }];\n}"
+      },
+      "name": "Parsear respuesta parser",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1020, 220]
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = JSON.parse($input.first().json.productos_json);\nconst validos = [];\nconst invalidos = [];\nfor (const item of items) {\n  const precioValido = typeof item.precio === 'number' && item.precio > 0;\n  const nombreValido = item.nombre && item.nombre.trim().length > 0;\n  if (precioValido && nombreValido) validos.push(item); else invalidos.push(item);\n}\nreturn [{ json: { validos, invalidos, total_validos: validos.length, total_invalidos: invalidos.length } }];"
+      },
+      "name": "Gate de validacion (codigo)",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1140, 220]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO productos (nombre, nombre_normalizado, precio, unidad, stock_disponible, disponible, necesita_revision, fecha_actualizacion)\nVALUES ($1, lower($1), $2, $3, $4, true, false, now())\nON CONFLICT (nombre_normalizado)\nDO UPDATE SET precio = EXCLUDED.precio, unidad = EXCLUDED.unidad, stock_disponible = EXCLUDED.stock_disponible, disponible = true, fecha_actualizacion = now();"
+      },
+      "name": "Upsert productos en Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [1380, 220],
+      "notes": "Ejecutar dentro de SplitInBatches sobre 'validos'."
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" }, { "name": "Content-Type", "value": "application/json" } ] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO.replace('+','') }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Listo! Actualicé {{ $json.total_validos }} productos. {{ $json.total_invalidos > 0 ? $json.total_invalidos + ' quedaron pendientes de revisión.' : '' }}\" }\n}"
+      },
+      "name": "Confirmar al dueno",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1620, 220]
+    }
+  ],
+  "connections": {
+    "Webhook Meta (POST)": { "main": [[ { "node": "Extraer mensaje (codigo)", "type": "main", "index": 0 } ]] },
+    "Extraer mensaje (codigo)": { "main": [[ { "node": "IF es el dueno", "type": "main", "index": 0 } ]] },
+    "IF es el dueno": { "main": [[ { "node": "Cargar prompt parser", "type": "main", "index": 0 } ]] },
+    "Cargar prompt parser": { "main": [[ { "node": "Gemini Agente Parser", "type": "main", "index": 0 } ]] },
+    "Gemini Agente Parser": { "main": [[ { "node": "Parsear respuesta parser", "type": "main", "index": 0 } ]] },
+    "Parsear respuesta parser": { "main": [[ { "node": "Gate de validacion (codigo)", "type": "main", "index": 0 } ]] },
+    "Gate de validacion (codigo)": { "main": [[ { "node": "Upsert productos en Postgres", "type": "main", "index": 0 } ]] },
+    "Upsert productos en Postgres": { "main": [[ { "node": "Confirmar al dueno", "type": "main", "index": 0 } ]] }
+  }
+}

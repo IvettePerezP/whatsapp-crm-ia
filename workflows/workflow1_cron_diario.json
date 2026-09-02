@@ -1,0 +1,37 @@
+{
+  "name": "01 - Solicitud diaria de catalogo",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "cronExpression", "expression": "0 8 * * *" } ] }
+      },
+      "name": "Cron 8AM",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Buenos días! Mándame la lista de precios y productos de hoy para actualizar el catálogo.\" }\n}"
+      },
+      "name": "Enviar mensaje al dueno",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "Cron 8AM": { "main": [[ { "node": "Enviar mensaje al dueno", "type": "main", "index": 0 } ]] }
+  }
+}

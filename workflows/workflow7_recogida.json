@@ -1,0 +1,57 @@
+{
+  "name": "07 - Gestion de recogida del pedido",
+  "nodes": [
+    { "parameters": {}, "name": "Trigger desde Workflow 3 (recogida)", "type": "n8n-nodes-base.executeWorkflowTrigger", "typeVersion": 1, "position": [60, 300] },
+    {
+      "parameters": {
+        "functionCode": "const texto = ($json.texto || '').toLowerCase();\nlet hora = null;\nconst mHora = texto.match(/(\\d{1,2}(?::\\d{2})?)\\s*(am|pm|hrs|de la (mañana|tarde|noche))?/);\nif (mHora) { hora = mHora[1] + (mHora[2] ? ' ' + mHora[2] : ''); }\nlet nombre = null;\nconst mNombre = texto.match(/a nombre de\\s+([\\w\\s]+)/i);\nif (mNombre) { nombre = mNombre[1].trim().replace(/[,.!?]+$/,''); }\nif (!nombre) {\n  const mIgual = texto.match(/(?:nombre|soy|es)\\s+([\\w\\s]{2,})/i);\n  if (mIgual) { nombre = mIgual[1].trim().replace(/[,.!?]+$/,''); }\n}\nreturn [{ json: { hora, nombre, texto } }];"
+      },
+      "name": "Extraer hora y nombre (codigo)",
+      "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const ext = $input.first().json;\nconst from = $node['Trigger desde Workflow 3 (recogida)'].json.from;\nconst horaSql = ext.hora ? \"'\" + String(ext.hora).replace(/'/g, \"''\") + \"'\" : 'NULL';\nconst nombreSql = ext.nombre ? \"'\" + String(ext.nombre).replace(/'/g, \"''\") + \"'\" : 'NULL';\nreturn [{ json: { horaSql, nombreSql, from } }];"
+      },
+      "name": "Preparar recogida SQL",
+      "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [380, 220]
+    },
+    { "parameters": { "operation": "executeQuery", "query": "UPDATE pedidos SET recogida_hora = CASE WHEN {{ $node[\"Preparar recogida SQL\"].json.horaSql }} IS NOT NULL THEN {{ $node[\"Preparar recogida SQL\"].json.horaSql }} ELSE recogida_hora END, recogida_nombre = CASE WHEN {{ $node[\"Preparar recogida SQL\"].json.nombreSql }} IS NOT NULL THEN {{ $node[\"Preparar recogida SQL\"].json.nombreSql }} ELSE recogida_nombre END, fecha_actualizacion = now() WHERE cliente_id = (SELECT id FROM clientes WHERE numero_whatsapp = '{{ $json.from }}') AND estado NOT IN ('entregado','cancelado') ORDER BY fecha_creacion DESC LIMIT 1;" }, "name": "Actualizar recogida en pedido", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [560, 300] },
+    {
+      "parameters": {
+        "functionCode": "const ext = $input.first().json;\nconst texto = ext.texto || '';\nlet body = '🕓 ACTUALIZACIÓN DE RECOGIDA\\n';\nif (ext.hora) body += '🕓 Hora: ' + ext.hora + '\\n';\nif (ext.nombre) body += '👤 A nombre de: ' + ext.nombre + '\\n';\nbody += '👤 Cliente: ' + $node['Trigger desde Workflow 3 (recogida)'].json.nombre_contacto + ' (' + $node['Trigger desde Workflow 3 (recogida)'].json.from + ')';  \nreturn [{ json: { cuerpo: body } }];"
+      },
+      "name": "Armar notificacion dueño",
+      "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [560, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO.replace('+','') }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"{{ $node[\"Armar notificacion dueño\"].json.cuerpo }}\" }\n}"
+      },
+      "name": "Notificar al dueno (recogida)",
+      "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [740, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $node[\"Trigger desde Workflow 3 (recogida)\"].json.from }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"¡Listo! Anotamos tu recogida. Cuando esté tu pedido te avisamos. 🙌\" }\n}"
+      },
+      "name": "Confirmar al cliente",
+      "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [740, 380]
+    }
+  ],
+  "connections": {
+    "Trigger desde Workflow 3 (recogida)": { "main": [[ { "node": "Extraer hora y nombre (codigo)", "type": "main", "index": 0 } ]] },
+    "Extraer hora y nombre (codigo)": { "main": [[ { "node": "Preparar recogida SQL", "type": "main", "index": 0 } ]] },
+    "Preparar recogida SQL": { "main": [[ { "node": "Actualizar recogida en pedido", "type": "main", "index": 0 } ]] },
+    "Actualizar recogida en pedido": { "main": [[ { "node": "Armar notificacion dueño", "type": "main", "index": 0 } ]] },
+    "Armar notificacion dueño": { "main": [[ { "node": "Notificar al dueno (recogida)", "type": "main", "index": 0 }, { "node": "Confirmar al cliente", "type": "main", "index": 0 } ]] }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "00 - Webhook verificacion Meta",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "meta-webhook",
+        "httpMethod": "GET",
+        "responseMode": "responseNode"
+      },
+      "name": "Webhook GET (verificacion)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Meta manda hub.mode, hub.verify_token, hub.challenge por query string.\nconst query = $input.first().json.query;\nif (query['hub.verify_token'] === $env.META_VERIFY_TOKEN) {\n  return [{ json: { challenge: query['hub.challenge'] } }];\n}\nreturn [{ json: { error: 'token invalido' } }];"
+      },
+      "name": "Validar token",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [420, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}"
+      },
+      "name": "Responder challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [660, 300]
+    }
+  ],
+  "connections": {
+    "Webhook GET (verificacion)": { "main": [[ { "node": "Validar token", "type": "main", "index": 0 } ]] },
+    "Validar token": { "main": [[ { "node": "Responder challenge", "type": "main", "index": 0 } ]] }
+  }
+}

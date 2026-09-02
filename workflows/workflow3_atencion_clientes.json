@@ -1,0 +1,258 @@
+{
+  "name": "03 - Atencion automatica a clientes (Meta) - CORREGIDO",
+  "nodes": [
+    {
+      "parameters": { "path": "meta-webhook", "httpMethod": "POST", "responseMode": "onReceived" },
+      "name": "Webhook Meta (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [60, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const body = $input.first().json.body;\nconst value = body.entry?.[0]?.changes?.[0]?.value;\nconst msg = value?.messages?.[0];\nif (!msg) return [];\nreturn [{ json: {\n  from: msg.from,\n  message_id: msg.id,\n  texto: msg.text?.body || '',\n  nombre_contacto: value.contacts?.[0]?.profile?.name || ''\n} }];"
+      },
+      "name": "Extraer mensaje (codigo)",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "conditions": { "string": [ { "value1": "={{ $json.from }}", "value2": "={{ $env.NUMERO_DUENO.replace('+','') }}", "operation": "notEqual" } ] }
+      },
+      "name": "IF NO es el dueno",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [340, 300]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "SELECT message_id FROM mensajes_procesados WHERE message_id = '{{ $json.message_id }}';" },
+      "name": "Verificar idempotencia",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [480, 220]
+    },
+    {
+      "parameters": { "conditions": { "number": [ { "value1": "={{ $json.length }}", "operation": "equal", "value2": 0 } ] } },
+      "name": "IF mensaje nuevo",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [620, 220]
+    },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst prompt = fs.readFileSync('/prompts/agente_clasificador.txt', 'utf8');\nreturn [{ json: { ...$input.first().json, prompt_completo: prompt } }];"
+      },
+      "name": "Cargar prompt clasificador",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [760, 140]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "method": "POST", "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{\"text\": $node[\"Cargar prompt clasificador\"].json.prompt_completo + '\\n\\nMENSAJE: ' + $json.texto }] }]\n}"
+      },
+      "name": "Gemini Agente Clasificador",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [900, 140]
+    },
+    {
+      "parameters": {
+        "functionCode": "const raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || $input.first().json.text || '';\nconst limpiado = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\nconst original = $node['Extraer mensaje (codigo)'].first().json;\ntry {\n  const parsed = JSON.parse(limpiado);\n  return [{ json: { ...original, ...parsed, pedido_id: null } }];\n} catch (e) {\n  return [{ json: { ...original, intencion: 'otro', confianza: 0, resumen: 'JSON invalido: ' + e.message } }];\n}"
+      },
+      "name": "Parsear clasificador",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1040, 140]
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "rules": { "values": [
+          { "value1": "={{ $json.intencion }}", "value2": "hacer_pedido", "type": "equal" },
+          { "value1": "={{ $json.intencion }}", "value2": "metodo_pago", "type": "equal" },
+          { "value1": "={{ $json.intencion }}", "value2": "recogida", "type": "equal" }
+        ] }
+      },
+      "name": "Switch por intencion",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1180, 140]
+    },
+    {
+      "parameters": {
+        "workflow": { "name": "04 - Gestion de pedidos (Meta) - CORREGIDO", "nodes": [ { "name": "Trigger desde Workflow 3 (hacer_pedido)" } ] }
+      },
+      "name": "Ejecutar WF pedido",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1360, 60]
+    },
+    {
+      "parameters": {
+        "workflow": { "name": "05 - Metodo de pago (Meta) - CORREGIDO", "nodes": [ { "name": "Trigger desde Workflow 3 (metodo_pago)" } ] }
+      },
+      "name": "Ejecutar WF metodo de pago",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1360, 160]
+    },
+    {
+      "parameters": {
+        "workflow": { "name": "07 - Gestion de recogida del pedido", "nodes": [ { "name": "Trigger desde Workflow 3 (recogida)" } ] }
+      },
+      "name": "Ejecutar WF recogida",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [1360, 260]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "SELECT nombre, nombre_normalizado, precio, precio_oferta, en_oferta, unidad, stock_disponible, disponible, necesita_revision, opciones FROM productos WHERE disponible = true;" },
+      "name": "Obtener catalogo actual",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [1560, 140]
+    },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst catalogo = $node['Obtener catalogo actual'].all().map(i => i.json);\nconst prompt = fs.readFileSync('/prompts/agente_respondedor.txt', 'utf8');\nreturn [{ json: { ...$node['Parsear clasificador'].json, catalogo_json: JSON.stringify(catalogo), prompt_completo: prompt } }];"
+      },
+      "name": "Cargar prompt respondedor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1700, 140]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "method": "POST", "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{\"text\": $node[\"Cargar prompt respondedor\"].json.prompt_completo.replace('{{catalogo_json}}', $node[\"Cargar prompt respondedor\"].json.catalogo_json).replace('{{mensaje_cliente}}', $node[\"Extraer mensaje (codigo)\"].json.texto) }] }]\n}"
+      },
+      "name": "Gemini Agente Respondedor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1840, 140]
+    },
+    {
+      "parameters": {
+        "functionCode": "const raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || $input.first().json.text || '';\nconst limpiado = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\ntry {\n  return [{ json: JSON.parse(limpiado) }];\n} catch (e) {\n  return [{ json: { respuesta: '(No pude generar la respuesta)', productos_mencionados: [] } }];\n}"
+      },
+      "name": "Parsear respondedor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1980, 140]
+    },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst catalogo = $node['Obtener catalogo actual'].all().map(i => i.json);\nconst prompt = fs.readFileSync('/prompts/agente_revisor.txt', 'utf8');\nreturn [{ json: { ...$input.first().json, catalogo_json: JSON.stringify(catalogo), prompt_completo: prompt } }];"
+      },
+      "name": "Cargar prompt revisor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2120, 140]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "method": "POST", "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{\"text\": $node[\"Cargar prompt revisor\"].json.prompt_completo.replace('{{catalogo_json}}', $node[\"Cargar prompt revisor\"].json.catalogo_json).replace('{{respuesta_propuesta}}', $json.respuesta).replace('{{productos_mencionados}}', JSON.stringify($json.productos_mencionados)) }] }]\n}"
+      },
+      "name": "Gemini Agente Revisor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [2260, 140]
+    },
+    {
+      "parameters": {
+        "functionCode": "const raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || $input.first().json.text || '';\nconst limpiado = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\ntry {\n  return [{ json: JSON.parse(limpiado) }];\n} catch (e) {\n  return [{ json: { aprobado: false, motivo_rechazo: 'JSON invalido del Revisor: ' + e.message } }];\n}"
+      },
+      "name": "Parsear revisor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [2400, 140]
+    },
+    {
+      "parameters": { "conditions": { "boolean": [ { "value1": "={{ $json.aprobado }}", "value2": true } ] } },
+      "name": "IF aprobado por Revisor",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2540, 140]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $node[\"Extraer mensaje (codigo)\"].json.from }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"{{ $node[\"Parsear respondedor\"].json.respuesta }}\" }\n}"
+      },
+      "name": "Enviar respuesta al cliente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "onError": "continueRegularOutput",
+      "position": [2780, 60]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO.replace('+','') }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"⚠️ Respuesta rechazada por el Revisor: {{ $json.motivo_rechazo }}. Un cliente está esperando, revisa el chat.\" }\n}"
+      },
+      "name": "Escalar al dueno (rechazado)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [2780, 220]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "INSERT INTO mensajes_procesados (message_id) VALUES ('{{ $node[\"Extraer mensaje (codigo)\"].json.message_id }}') ON CONFLICT DO NOTHING; UPDATE clientes SET ultima_interaccion = now() WHERE numero_whatsapp = '{{ $node[\"Extraer mensaje (codigo)\"].json.from }}';" },
+      "name": "Marcar mensaje como procesado + actualizar interaccion",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [2900, 140]
+    }
+  ],
+  "connections": {
+    "Webhook Meta (POST)": { "main": [[ { "node": "Extraer mensaje (codigo)", "type": "main", "index": 0 } ]] },
+    "Extraer mensaje (codigo)": { "main": [[ { "node": "IF NO es el dueno", "type": "main", "index": 0 } ]] },
+    "IF NO es el dueno": { "main": [[ { "node": "Verificar idempotencia", "type": "main", "index": 0 } ]] },
+    "Verificar idempotencia": { "main": [[ { "node": "IF mensaje nuevo", "type": "main", "index": 0 } ]] },
+    "IF mensaje nuevo": { "main": [[ { "node": "Cargar prompt clasificador", "type": "main", "index": 0 } ]] },
+    "Cargar prompt clasificador": { "main": [[ { "node": "Gemini Agente Clasificador", "type": "main", "index": 0 } ]] },
+    "Gemini Agente Clasificador": { "main": [[ { "node": "Parsear clasificador", "type": "main", "index": 0 } ]] },
+    "Parsear clasificador": { "main": [[ { "node": "Switch por intencion", "type": "main", "index": 0 } ]] },
+    "Switch por intencion": {
+      "main": [
+        [ { "node": "Ejecutar WF pedido", "type": "main", "index": 0 } ],
+        [ { "node": "Ejecutar WF metodo de pago", "type": "main", "index": 0 } ],
+        [ { "node": "Ejecutar WF recogida", "type": "main", "index": 0 } ],
+        [ { "node": "Obtener catalogo actual", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Ejecutar WF pedido": { "main": [[ { "node": "Marcar mensaje como procesado + actualizar interaccion", "type": "main", "index": 0 } ]] },
+    "Ejecutar WF metodo de pago": { "main": [[ { "node": "Marcar mensaje como procesado + actualizar interaccion", "type": "main", "index": 0 } ]] },
+    "Ejecutar WF recogida": { "main": [[ { "node": "Marcar mensaje como procesado + actualizar interaccion", "type": "main", "index": 0 } ]] },
+    "Obtener catalogo actual": { "main": [[ { "node": "Cargar prompt respondedor", "type": "main", "index": 0 } ]] },
+    "Cargar prompt respondedor": { "main": [[ { "node": "Gemini Agente Respondedor", "type": "main", "index": 0 } ]] },
+    "Gemini Agente Respondedor": { "main": [[ { "node": "Parsear respondedor", "type": "main", "index": 0 } ]] },
+    "Parsear respondedor": { "main": [[ { "node": "Cargar prompt revisor", "type": "main", "index": 0 } ]] },
+    "Cargar prompt revisor": { "main": [[ { "node": "Gemini Agente Revisor", "type": "main", "index": 0 } ]] },
+    "Gemini Agente Revisor": { "main": [[ { "node": "Parsear revisor", "type": "main", "index": 0 } ]] },
+    "Parsear revisor": { "main": [[ { "node": "IF aprobado por Revisor", "type": "main", "index": 0 } ]] },
+    "IF aprobado por Revisor": {
+      "main": [
+        [ { "node": "Enviar respuesta al cliente", "type": "main", "index": 0 } ],
+        [ { "node": "Escalar al dueno (rechazado)", "type": "main", "index": 0 } ]
+      ]
+    },
+    "Enviar respuesta al cliente": { "main": [[ { "node": "Marcar mensaje como procesado + actualizar interaccion", "type": "main", "index": 0 } ]] },
+    "Escalar al dueno (rechazado)": { "main": [[ { "node": "Marcar mensaje como procesado + actualizar interaccion", "type": "main", "index": 0 } ]] }
+  }
+}

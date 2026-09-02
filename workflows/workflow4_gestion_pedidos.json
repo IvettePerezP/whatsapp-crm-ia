@@ -1,0 +1,96 @@
+{
+  "name": "04 - Gestion de pedidos (Meta) - CORREGIDO",
+  "nodes": [
+    { "parameters": {}, "name": "Trigger desde Workflow 3 (hacer_pedido)", "type": "n8n-nodes-base.executeWorkflowTrigger", "typeVersion": 1, "position": [60, 300] },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst prompt = fs.readFileSync('/prompts/agente_extractor_pedido.txt', 'utf8');\nreturn [{ json: { ...$input.first().json, prompt_completo: prompt } }];"
+      },
+      "name": "Cargar prompt extractor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [220, 220]
+    },
+    { "parameters": { "operation": "executeQuery", "query": "SELECT nombre, nombre_normalizado, precio, precio_oferta, en_oferta, unidad, stock_disponible, opciones FROM productos WHERE necesita_revision = false AND disponible = true;" }, "name": "Obtener catalogo real", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [380, 220] },
+    {
+      "parameters": {
+        "functionCode": "const fs = require('fs');\nconst catalogo = $node['Obtener catalogo real'].all();\nconst catalogoItems = catalogo.map(i => i.json);\nconst prompt = fs.readFileSync('/prompts/agente_extractor_pedido.txt', 'utf8');\nreturn [{ json: { ...$input.first().json, catalogo_json: JSON.stringify(catalogoItems), prompt_completo: prompt } }];"
+      },
+      "name": "Cargar catalogo y prompt extractor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [540, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/{{ $env.GEMINI_MODEL }}:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "method": "POST", "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{\"text\": $node[\"Cargar catalogo y prompt extractor\"].json.prompt_completo.replace('{{catalogo_json}}', $node[\"Cargar catalogo y prompt extractor\"].json.catalogo_json).replace('{{mensaje_cliente}}', $node[\"Trigger desde Workflow 3 (hacer_pedido)\"].json.texto) }] }]\n}"
+      },
+      "name": "Gemini Agente Extractor de Pedido", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const raw = $input.first().json.candidates?.[0]?.content?.parts?.[0]?.text || $input.first().json.text || '';\nconst limpiado = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/i, '').trim();\ntry {\n  return [{ json: JSON.parse(limpiado) }];\n} catch (e) {\n  return [{ json: { items: [], no_disponibles: [], recogida_hora: null, recogida_nombre: null, notas_cliente: null } }];\n}"
+      },
+      "name": "Parsear extractor",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [860, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const catalogo = $node['Obtener catalogo real'].all().map(i => i.json);\nconst extraccion = $input.first().json;\nconst catalogoMap = {};\ncatalogo.forEach(p => { catalogoMap[p.nombre_normalizado] = p; });\nlet total = 0;\nconst detalle = [];\nconst rechazados = [];\nfor (const item of (extraccion.items || [])) {\n  const producto = catalogoMap[item.nombre_normalizado];\n  if (!producto) { rechazados.push(item.nombre_normalizado); continue; }\n  const precio = (producto.en_oferta && producto.precio_oferta) ? Number(producto.precio_oferta) : Number(producto.precio);\n  const subtotal = precio * (item.cantidad || 1);\n  total += subtotal;\n  detalle.push({ producto_id: producto.nombre_normalizado, nombre: producto.nombre, cantidad: item.cantidad || 1, precio_unitario: precio, preferencias: item.preferencias || [], subtotal });\n}\nreturn [{ json: { detalle, total, rechazados, no_disponibles: extraccion.no_disponibles || [], recogida_hora: extraccion.recogida_hora || null, recogida_nombre: extraccion.recogida_nombre || null, notas_cliente: extraccion.notas_cliente || null, valido: detalle.length > 0 } }];"
+      },
+      "name": "Gate: recalcular total (codigo)",
+      "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [1020, 300]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "INSERT INTO clientes (numero_whatsapp, nombre, ultima_interaccion)\nVALUES ('{{ $node[\"Trigger desde Workflow 3 (hacer_pedido)\"].json.from }}', '{{ $node[\"Trigger desde Workflow 3 (hacer_pedido)\"].json.nombre_contacto }}', now())\nON CONFLICT (numero_whatsapp) DO UPDATE SET ultima_interaccion = now()\nRETURNING id;" },
+      "name": "Upsert cliente", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [1180, 300]
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "INSERT INTO pedidos (cliente_id, detalle, total, estado, recogida_hora, recogida_nombre)\nVALUES ({{ $json.id }}, '{{ JSON.stringify($node[\"Gate: recalcular total (codigo)\"].json.detalle) }}', {{ $node[\"Gate: recalcular total (codigo)\"].json.total }}, 'pendiente_pago', {{ $node[\"Gate: recalcular total (codigo)\"].json.recogida_hora ? \"'\" + $node[\"Gate: recalcular total (codigo)\"].json.recogida_hora + \"'\" : 'NULL' }}, {{ $node[\"Gate: recalcular total (codigo)\"].json.recogida_nombre ? \"'\" + $node[\"Gate: recalcular total (codigo)\"].json.recogida_nombre + \"'\" : 'NULL' }})\nRETURNING id;" },
+      "name": "Insertar pedido", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Ensambla el detalle legible para el dueño.\nlet lines = ['🛒 NUEVO PEDIDO'];\nconst detalle = $node['Gate: recalcular total (codigo)'].json.detalle;\nfor (const d of detalle) {\n  let l = `- ${d.nombre} x${d.cantidad} ($${d.precio_unitario}) = $${d.subtotal}`;\n  if (d.preferencias && d.preferencias.length) l += ` [${d.preferencias.join(', ')}]`;\n  lines.push(l);\n}\nconst extra = $node['Gate: recalcular total (codigo)'].json;\nif (extra.recogida_hora) lines.push(`🕓 Recogida: ${extra.recogida_hora}`);\nif (extra.recogida_nombre) lines.push(`👤 A nombre de: ${extra.recogida_nombre}`);\nlines.push(`💰 Total: $${extra.total}`);\nlines.push(`👤 Cliente: ${$node['Trigger desde Workflow 3 (hacer_pedido)'].json.nombre_contacto} (${$node['Trigger desde Workflow 3 (hacer_pedido)'].json.from})`);\nreturn [{ json: { cuerpo: lines.join('\\n') } }];"
+      },
+      "name": "Armar detalle pedido",
+      "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [1500, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO.replace('+','') }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"{{ $node[\"Armar detalle pedido\"].json.cuerpo }}\" }\n}"
+      },
+      "name": "Notificar al dueno", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [1660, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $node[\"Trigger desde Workflow 3 (hacer_pedido)\"].json.from }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Tu pedido quedó registrado, total: ${{ $node[\"Gate: recalcular total (codigo)\"].json.total }}. ¿Vas a pagar en efectivo o por transferencia?\" }\n}"
+      },
+      "name": "Preguntar metodo de pago", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [1660, 380]
+    }
+  ],
+  "connections": {
+    "Trigger desde Workflow 3 (hacer_pedido)": { "main": [[ { "node": "Obtener catalogo real", "type": "main", "index": 0 }, { "node": "Cargar prompt extractor", "type": "main", "index": 0 } ]] },
+    "Cargar prompt extractor": { "main": [[ { "node": "Cargar catalogo y prompt extractor", "type": "main", "index": 0 } ]] },
+    "Obtener catalogo real": { "main": [[ { "node": "Cargar catalogo y prompt extractor", "type": "main", "index": 0 } ]] },
+    "Cargar catalogo y prompt extractor": { "main": [[ { "node": "Gemini Agente Extractor de Pedido", "type": "main", "index": 0 } ]] },
+    "Gemini Agente Extractor de Pedido": { "main": [[ { "node": "Parsear extractor", "type": "main", "index": 0 } ]] },
+    "Parsear extractor": { "main": [[ { "node": "Gate: recalcular total (codigo)", "type": "main", "index": 0 } ]] },
+    "Gate: recalcular total (codigo)": { "main": [[ { "node": "Upsert cliente", "type": "main", "index": 0 } ]] },
+    "Upsert cliente": { "main": [[ { "node": "Insertar pedido", "type": "main", "index": 0 } ]] },
+    "Insertar pedido": { "main": [[ { "node": "Armar detalle pedido", "type": "main", "index": 0 } ]] },
+    "Armar detalle pedido": { "main": [[ { "node": "Notificar al dueno", "type": "main", "index": 0 }, { "node": "Preguntar metodo de pago", "type": "main", "index": 0 } ]] }
+  }
+}

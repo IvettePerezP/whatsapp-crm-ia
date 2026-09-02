@@ -1,0 +1,62 @@
+{
+  "name": "05 - Metodo de pago (Meta) - CORREGIDO",
+  "nodes": [
+    { "parameters": {}, "name": "Trigger desde Workflow 3 (metodo_pago)", "type": "n8n-nodes-base.executeWorkflowTrigger", "typeVersion": 1, "position": [60, 300] },
+    {
+      "parameters": { "functionCode": "const texto = ($json.texto || '').toLowerCase();\nlet metodo = null;\nif (texto.includes('transfer') || texto.includes('deposito') || texto.includes('spei')) metodo = 'transferencia';\nelse if (texto.includes('efectivo') || texto.includes('cash')) metodo = 'efectivo';\nreturn [{ json: { metodo } }];" },
+      "name": "Detectar metodo de pago (codigo)", "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [220, 300]
+    },
+    { "parameters": { "conditions": { "string": [ { "value1": "={{ $json.metodo }}", "value2": "transferencia" } ] } }, "name": "IF es transferencia", "type": "n8n-nodes-base.if", "typeVersion": 1, "position": [400, 300] },
+    {
+      "parameters": { "operation": "executeQuery", "query": "SELECT id FROM pedidos p JOIN clientes c ON c.id = p.cliente_id WHERE c.numero_whatsapp = '{{ $node[\"Trigger desde Workflow 3 (metodo_pago)\"].json.from }}' AND p.estado NOT IN ('entregado','cancelado') ORDER BY p.fecha_creacion DESC LIMIT 1;" },
+      "name": "Buscar pedido activo del cliente",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    { "parameters": { "operation": "executeQuery", "query": "SELECT clave, valor FROM configuracion WHERE clave IN ('banco_nombre','banco_cuenta','banco_clabe');" }, "name": "Obtener datos bancarios", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [620, 200] },
+    { "parameters": { "operation": "executeQuery", "query": "UPDATE pedidos SET estado = 'pendiente_transferencia', metodo_pago = 'transferencia', fecha_actualizacion = now() WHERE id = {{ $node[\"Buscar pedido activo del cliente\"].json.id }};" }, "name": "Actualizar pedido (transferencia)", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [800, 200] },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $node[\"Trigger desde Workflow 3 (metodo_pago)\"].json.from }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Estos son los datos para tu transferencia:\\nBanco: {{ $json[0].valor }}\\nCuenta: {{ $json[1].valor }}\\nCLABE: {{ $json[2].valor }}\\n\\nMándame tu comprobante cuando la hagas.\\n\\n¿A qué hora vas a pasar a recoger tu pedido y a nombre de quién?\" }\n}"
+      },
+      "name": "Enviar datos bancarios + recogida", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [980, 200]
+    },
+    { "parameters": { "operation": "executeQuery", "query": "UPDATE pedidos SET estado = 'pendiente_entrega_efectivo', metodo_pago = 'efectivo', fecha_actualizacion = now() WHERE id = {{ $node[\"Buscar pedido activo del cliente\"].json.id }};" }, "name": "Actualizar pedido (efectivo)", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [620, 420] },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $node[\"Trigger desde Workflow 3 (metodo_pago)\"].json.from }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Perfecto, tu pedido queda pendiente de pago en efectivo al recibirlo. 🙌\\n\\n¿A qué hora vas a pasar a recoger tu pedido y a nombre de quién?\" }\n}"
+      },
+      "name": "Confirmar efectivo + preguntar recogida", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [800, 420]
+    },
+    {
+      "parameters": {
+        "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
+        "method": "POST", "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" } ] },
+        "sendBody": true, "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.NUMERO_DUENO.replace('+','') }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": \"Pedido #{{ $node[\"Buscar pedido activo del cliente\"].json.id }} actualizado: {{ $json.metodo || 'efectivo' }}.\" }\n}"
+      },
+      "name": "Notificar cambio de estado al dueno", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.1, "position": [1180, 300]
+    }
+  ],
+  "connections": {
+    "Trigger desde Workflow 3 (metodo_pago)": { "main": [[ { "node": "Buscar pedido activo del cliente", "type": "main", "index": 0 } ]] },
+    "Buscar pedido activo del cliente": { "main": [[ { "node": "Detectar metodo de pago (codigo)", "type": "main", "index": 0 } ]] },
+    "Detectar metodo de pago (codigo)": { "main": [[ { "node": "IF es transferencia", "type": "main", "index": 0 } ]] },
+    "IF es transferencia": { "main": [ [ { "node": "Obtener datos bancarios", "type": "main", "index": 0 } ], [ { "node": "Actualizar pedido (efectivo)", "type": "main", "index": 0 } ] ] },
+    "Obtener datos bancarios": { "main": [[ { "node": "Actualizar pedido (transferencia)", "type": "main", "index": 0 } ]] },
+    "Actualizar pedido (transferencia)": { "main": [[ { "node": "Enviar datos bancarios + recogida", "type": "main", "index": 0 } ]] },
+    "Enviar datos bancarios + recogida": { "main": [[ { "node": "Notificar cambio de estado al dueno", "type": "main", "index": 0 } ]] },
+    "Actualizar pedido (efectivo)": { "main": [[ { "node": "Confirmar efectivo + preguntar recogida", "type": "main", "index": 0 } ]] },
+    "Confirmar efectivo + preguntar recogida": { "main": [[ { "node": "Notificar cambio de estado al dueno", "type": "main", "index": 0 } ]] }
+  }
+}
