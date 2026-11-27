@@ -28,6 +28,16 @@
     label { display: block; font-size: 13px; color: #555; margin-bottom: 4px; margin-top: 12px; }
     .foto { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #eee; }
     .oferta { color: #b45309; font-weight: bold; }
+    .auto-grid { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; margin-bottom: 10px; }
+    .auto-grid label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 15px; color: #222; }
+    .nota { font-size: 13px; color: #555; }
+    .historial td { font-size: 13px; padding: 6px; }
+    #galeria { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin-top: 12px; }
+    #galeria figure { margin: 0; background: #f4f4f5; border-radius: 8px; overflow: hidden; font-size: 12px; }
+    #galeria img { width: 100%; height: 110px; object-fit: cover; display: block; }
+    #galeria figcaption { padding: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: space-between; }
+    #galeria figure.inactiva img { opacity: .35; }
+    @media (max-width: 700px) { body { margin: 16px auto; } table { display: block; overflow-x: auto; } }
   </style>
 </head>
 <body>
@@ -60,6 +70,7 @@
 
     <label>Dirección del negocio (aparece al final del mensaje)</label>
     <input type="text" id="cfg_direccion" placeholder="Calle, número, colonia, ciudad">
+    <button class="sec" onclick="guardarConfiguracion()">Guardar datos del negocio</button>
 
     <label>Día de la semana</label>
     <input type="text" id="md_dia" placeholder="lunes">
@@ -73,6 +84,30 @@
     <button onclick="guardarMensajeDia(true)" style="background:#15803d">▶ Publicar a clientes</button>
 
     <div id="preview">El preview del mensaje aparecerá aquí...</div>
+  </div>
+
+  <h2>🤖 Publicación automática diaria (WhatsApp + Facebook)</h2>
+  <div class="card">
+    <p style="margin-top:0">Cada día a la hora indicada se publican las ofertas del inventario con una
+      <b>foto distinta</b> (la que lleva más tiempo sin usarse): en tu Página de Facebook y en la
+      difusión de WhatsApp a los contactos con opt-in.</p>
+    <div class="auto-grid">
+      <label><input type="checkbox" id="ap_activo"> Publicar automáticamente</label>
+      <label>Hora <input type="time" id="ap_hora" value="09:00"></label>
+      <label><input type="checkbox" id="ap_facebook"> Facebook</label>
+      <label><input type="checkbox" id="ap_whatsapp"> WhatsApp</label>
+    </div>
+    <button onclick="guardarAutoPublicacion()">Guardar</button>
+    <button class="sec" onclick="publicarAhora()">▶ Publicar ahora</button>
+    <p class="nota" id="ap_proxima"></p>
+    <table class="historial"><tbody id="ap_historial"></tbody></table>
+
+    <h3 style="font-size:16px;margin-top:24px">📸 Fotos para promociones</h3>
+    <p class="nota">Sube varias fotos (cortes, vitrina, ofertas). Rotan solas: una diferente cada día.
+      Si no subes ninguna, se usan las fotos de los productos disponibles.</p>
+    <input type="file" id="fp_archivos" accept="image/jpeg,image/png,image/webp" multiple style="display:none" onchange="subirFotosPromo()">
+    <button onclick="document.getElementById('fp_archivos').click()">＋ Subir fotos</button>
+    <div id="galeria"></div>
   </div>
 
   <h2>👥 Contactos de difusión (clientes que reciben las ofertas)</h2>
@@ -281,6 +316,87 @@
       alert(mensaje);
     }
 
+    // ---------- Publicación automática ----------
+    const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    async function cargarAutoPublicacion() {
+      const d = await (await fetch('/api/auto-publicacion')).json();
+      document.getElementById('ap_activo').checked = d.activo;
+      document.getElementById('ap_hora').value = d.hora;
+      document.getElementById('ap_facebook').checked = d.facebook;
+      document.getElementById('ap_whatsapp').checked = d.whatsapp;
+      document.getElementById('ap_proxima').innerHTML = d.proxima_foto
+        ? `Próxima foto a publicar: <a href="${escHtml(d.proxima_foto)}" target="_blank">ver</a> · Zona horaria: ${escHtml(d.zona_horaria)}`
+        : '⚠️ No hay fotos: sube fotos de promoción o agrega fotos a los productos (se publicará solo texto).';
+      const iconos = { ok: '✅', error: '⚠️', omitido: '⏭️' };
+      document.getElementById('ap_historial').innerHTML = d.historial.map(h =>
+        `<tr><td>${escHtml(h.fecha)}</td><td>${h.canal === 'facebook' ? '📘 Facebook' : '💬 WhatsApp'}</td>
+         <td>${iconos[h.estado] || ''} ${escHtml(h.estado)}</td><td>${escHtml(h.detalle)}</td></tr>`).join('');
+    }
+
+    async function guardarAutoPublicacion() {
+      const r = await fetch('/api/auto-publicacion', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activo: document.getElementById('ap_activo').checked,
+          hora: document.getElementById('ap_hora').value,
+          facebook: document.getElementById('ap_facebook').checked,
+          whatsapp: document.getElementById('ap_whatsapp').checked,
+        })
+      });
+      const d = await r.json();
+      alert(d.ok ? 'Publicación automática guardada ✅' : d.motivo);
+      cargarAutoPublicacion();
+    }
+
+    async function publicarAhora() {
+      if (!confirm('¿Publicar las ofertas de hoy ahora mismo en los canales activados?')) return;
+      const d = await (await fetch('/api/auto-publicacion/ahora', { method: 'POST' })).json();
+      const r = d.resumen || {};
+      let msg = '';
+      if (r.facebook) msg += `📘 Facebook: ${r.facebook.estado}${r.facebook.motivo ? ' — ' + r.facebook.motivo : ''}\n`;
+      if (r.whatsapp) msg += `💬 WhatsApp: ${r.whatsapp.estado === 'ok' ? 'en cola para difusión por lotes' : r.whatsapp.estado}\n`;
+      alert(msg || 'No hay canales activados.');
+      cargarAutoPublicacion(); cargarGaleria();
+    }
+
+    async function cargarGaleria() {
+      const fotos = await (await fetch('/api/fotos-promocion')).json();
+      document.getElementById('galeria').innerHTML = fotos.length ? fotos.map(f => `
+        <figure class="${f.activo ? '' : 'inactiva'}">
+          <img src="${escHtml(f.url)}" alt="Foto de promoción" loading="lazy">
+          <figcaption>
+            <span>Usada ${f.veces}×</span>
+            <span>
+              <button class="sec" onclick="activarFoto(${f.id}, ${!f.activo})">${f.activo ? 'Pausar' : 'Usar'}</button>
+              <button class="del" onclick="borrarFoto(${f.id})">✕</button>
+            </span>
+          </figcaption>
+        </figure>`).join('') : '<p class="nota">Aún no hay fotos de promoción.</p>';
+    }
+
+    async function subirFotosPromo() {
+      const input = document.getElementById('fp_archivos');
+      if (!input.files.length) return;
+      const fd = new FormData();
+      [...input.files].forEach(f => fd.append('fotos', f));
+      const d = await (await fetch('/api/fotos-promocion', { method: 'POST', body: fd })).json();
+      input.value = '';
+      alert(`${d.guardadas || 0} foto(s) subida(s)` + (d.rechazadas ? `, ${d.rechazadas} rechazada(s) (solo JPG, PNG o WEBP)` : '') + (d.motivo ? ' — ' + d.motivo : ''));
+      cargarGaleria(); cargarAutoPublicacion();
+    }
+
+    async function activarFoto(id, activo) {
+      await fetch(`/api/fotos-promocion/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activo }) });
+      cargarGaleria(); cargarAutoPublicacion();
+    }
+
+    async function borrarFoto(id) {
+      if (!confirm('¿Borrar esta foto?')) return;
+      await fetch(`/api/fotos-promocion/${id}`, { method: 'DELETE' });
+      cargarGaleria(); cargarAutoPublicacion();
+    }
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/service-worker.js');
@@ -290,6 +406,8 @@
     cargarProductos();
     cargarContactos();
     cargarConfiguracion();
+    cargarAutoPublicacion();
+    cargarGaleria();
   </script>
 </body>
 </html>

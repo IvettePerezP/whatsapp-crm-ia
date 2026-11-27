@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pedidos</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#b91c1c">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <style>
+    :root { --rojo:#b91c1c; --fondo:#f6f4f2; --tarjeta:#fff; --texto:#1c1917; --suave:#78716c; --borde:#e7e5e4; --verde:#15803d; --ambar:#b45309; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--fondo); color:var(--texto); }
+    header { position:sticky; top:0; z-index:5; background:var(--rojo); color:#fff; padding:14px 16px 0; }
+    header h1 { margin:0 0 10px; font-size:19px; display:flex; align-items:center; gap:8px; }
+    header h1 .punto { width:9px; height:9px; border-radius:50%; background:#fca5a5; margin-left:auto; }
+    header h1 .punto.vivo { background:#86efac; }
+    nav { display:flex; gap:4px; }
+    nav button { flex:1; background:transparent; color:#fecaca; border:0; padding:10px 4px; font-size:15px; border-bottom:3px solid transparent; cursor:pointer; }
+    nav button.activo { color:#fff; border-bottom-color:#fff; font-weight:600; }
+    .badge { display:inline-block; min-width:20px; padding:1px 6px; border-radius:10px; background:#fff; color:var(--rojo); font-size:12px; font-weight:700; margin-left:4px; }
+    main { padding:12px 16px 40px; max-width:760px; margin:0 auto; }
+    .filtros { display:flex; gap:6px; overflow-x:auto; padding-bottom:10px; }
+    .filtros button { border:1px solid var(--borde); background:var(--tarjeta); border-radius:16px; padding:6px 12px; font-size:14px; white-space:nowrap; cursor:pointer; }
+    .filtros button.activo { background:var(--texto); color:#fff; border-color:var(--texto); }
+    .card { background:var(--tarjeta); border:1px solid var(--borde); border-radius:12px; padding:14px; margin-bottom:10px; }
+    .card.nuevo { border-left:5px solid var(--rojo); }
+    .card.resaltada { box-shadow:0 0 0 3px #fca5a5; }
+    .fila { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .nombre { font-weight:600; font-size:16px; }
+    .hora { color:var(--suave); font-size:13px; margin-left:auto; }
+    .origen { font-size:11px; padding:2px 7px; border-radius:8px; background:#e0e7ff; color:#3730a3; font-weight:600; }
+    .origen.personal { background:#fef3c7; color:#92400e; }
+    .texto { margin:8px 0; white-space:pre-wrap; word-break:break-word; line-height:1.4; }
+    mark { background:#fde68a; padding:0 2px; border-radius:3px; }
+    .acciones { display:flex; gap:6px; flex-wrap:wrap; }
+    .acciones button, .acciones a, .btn { border:0; border-radius:8px; padding:8px 12px; font-size:14px; cursor:pointer; text-decoration:none; background:#e7e5e4; color:var(--texto); }
+    .btn.primario, .acciones .wa { background:var(--verde); color:#fff; }
+    .btn.rojo { background:var(--rojo); color:#fff; }
+    .vacio { text-align:center; color:var(--suave); padding:40px 10px; }
+    .estado-tag { font-size:12px; color:var(--suave); }
+    h2 { font-size:16px; margin:18px 0 8px; }
+    textarea, input[type=text] { width:100%; font:inherit; padding:10px; border:1px solid var(--borde); border-radius:8px; }
+    textarea { min-height:110px; }
+    .ayuda { color:var(--suave); font-size:13px; margin:6px 0; }
+    #qr img { width:240px; max-width:100%; background:#fff; padding:8px; border-radius:8px; }
+    .ok { color:var(--verde); font-weight:600; }
+    .mal { color:var(--rojo); font-weight:600; }
+    .pedido-linea { font-size:14px; margin:2px 0; }
+    .oculto { display:none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🥩 Pedidos <span class="punto" id="punto" title="Conexión"></span></h1>
+    <nav>
+      <button data-tab="alertas" class="activo">Avisos<span class="badge oculto" id="badge"></span></button>
+      <button data-tab="pedidos">Pedidos</button>
+      <button data-tab="ajustes">Ajustes</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-alertas">
+      <div class="filtros" id="filtros">
+        <button data-estado="nuevo" class="activo">Nuevos</button>
+        <button data-estado="en_proceso">En proceso</button>
+        <button data-estado="atendido">Atendidos</button>
+        <button data-estado="descartado">Descartados</button>
+        <button data-estado="todos">Todos</button>
+      </div>
+      <div id="lista-alertas"></div>
+    </section>
+
+    <section id="tab-pedidos" class="oculto">
+      <p class="ayuda">Pedidos completos que el bot registró por WhatsApp del negocio.</p>
+      <div id="lista-pedidos"></div>
+    </section>
+
+    <section id="tab-ajustes" class="oculto">
+      <h2>🔔 Notificaciones en este celular</h2>
+      <div class="card">
+        <p id="estado-push" class="ayuda">Revisando…</p>
+        <button class="btn primario" id="btn-push">Activar notificaciones</button>
+        <button class="btn" id="btn-probar-push">Enviar prueba</button>
+      </div>
+
+      <h2>📱 WhatsApp personal</h2>
+      <div class="card">
+        <div id="estado-personal" class="ayuda">Cargando…</div>
+        <div id="qr"></div>
+        <p class="ayuda">En tu celular: WhatsApp → ⋮ → <b>Dispositivos vinculados</b> → Vincular dispositivo → escanea el código. La app solo <b>lee</b> los mensajes para avisarte; nunca contesta ni envía nada desde tu número personal.</p>
+      </div>
+
+      <h2>🔎 Palabras que activan un aviso</h2>
+      <div class="card">
+        <textarea id="palabras"></textarea>
+        <p class="ayuda">Separadas por comas. No importan mayúsculas ni acentos. Cantidades como “2 kg” o “medio kilo” siempre avisan.</p>
+        <button class="btn primario" id="btn-palabras">Guardar palabras</button>
+        <h2>Probar un mensaje</h2>
+        <input type="text" id="prueba" placeholder="Ej: ¿cuánto está el kilo de bistec?">
+        <p id="resultado-prueba" class="ayuda"></p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let filtro = 'nuevo';
+    let resaltar = new URLSearchParams(location.search).get('alerta');
+    let ultimoMaxId = null;
+
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const sinAcentos = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+    function resaltarPalabras(texto, palabras) {
+      // Resalta sobre el texto original comparando sin acentos (misma longitud carácter a carácter)
+      const base = sinAcentos(texto);
+      const marcas = new Array(texto.length).fill(false);
+      (palabras || []).filter(p => p !== 'cantidad').forEach(p => {
+        const re = new RegExp('(^|[^a-z0-9])(' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+') + ')(?![a-z0-9])', 'g');
+        let m;
+        while ((m = re.exec(base))) { for (let i = m.index + m[1].length; i < m.index + m[0].length; i++) marcas[i] = true; }
+      });
+      if (base.length !== texto.length) return esc(texto);
+      let out = '', abierto = false;
+      for (let i = 0; i < texto.length; i++) {
+        if (marcas[i] && !abierto) { out += '<mark>'; abierto = true; }
+        if (!marcas[i] && abierto) { out += '</mark>'; abierto = false; }
+        out += esc(texto[i]);
+      }
+      return out + (abierto ? '</mark>' : '');
+    }
+
+    function hace(fecha) {
+      const s = (Date.now() - new Date(fecha)) / 1000;
+      if (s < 60) return 'ahora';
+      if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+      if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+      return new Date(fecha).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    }
+
+    async function api(url, opts = {}) {
+      let r;
+      try { r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts }); }
+      catch (e) { $('#punto').classList.remove('vivo'); throw e; }
+      $('#punto').classList.add('vivo');
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    }
+
+    // ---------- Avisos ----------
+    async function cargarAlertas() {
+      try {
+        const data = await api('/api/alertas?estado=' + filtro);
+        $('#punto').classList.add('vivo');
+        const nuevos = data.conteo.nuevo || 0;
+        $('#badge').textContent = nuevos;
+        $('#badge').classList.toggle('oculto', !nuevos);
+        document.title = nuevos ? `(${nuevos}) Pedidos` : 'Pedidos';
+        if (navigator.setAppBadge) nuevos ? navigator.setAppBadge(nuevos) : navigator.clearAppBadge();
+
+        const lista = $('#lista-alertas');
+        if (!data.alertas.length) {
+          lista.innerHTML = `<div class="vacio">${filtro === 'nuevo' ? '✅ No hay avisos nuevos.<br>Cuando un cliente escriba “carne”, “precio”, “pedido”… aparecerá aquí.' : 'Nada por aquí.'}</div>`;
+          return;
+        }
+        const maxId = Math.max(...data.alertas.map(a => a.id));
+        if (ultimoMaxId !== null && maxId > ultimoMaxId && filtro === 'nuevo' && navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        ultimoMaxId = maxId;
+
+        lista.innerHTML = data.alertas.map(a => {
+          const quien = a.nombre || (a.numero ? '+' + a.numero : 'Cliente');
+          const wa = a.numero ? `<a class="wa" href="https://wa.me/${esc(a.numero)}" target="_blank" rel="noopener">💬 Responder</a>` : '';
+          const botones = [
+            a.estado !== 'en_proceso' ? `<button onclick="cambiar(${a.id},'en_proceso')">⏳ En proceso</button>` : '',
+            a.estado !== 'atendido' ? `<button onclick="cambiar(${a.id},'atendido')">✅ Atendido</button>` : '',
+            a.estado !== 'descartado' ? `<button onclick="cambiar(${a.id},'descartado')">✕ No es pedido</button>` : '',
+            a.estado !== 'nuevo' ? `<button onclick="cambiar(${a.id},'nuevo')">↺ Nuevo</button>` : '',
+          ].join('');
+          return `<div class="card ${a.estado === 'nuevo' ? 'nuevo' : ''} ${String(a.id) === resaltar ? 'resaltada' : ''}" id="alerta-${a.id}">
+            <div class="fila">
+              <span class="nombre">${esc(quien)}</span>
+              <span class="origen ${a.origen === 'personal' ? 'personal' : ''}">${a.origen === 'personal' ? 'Personal' : 'Negocio'}</span>
+              <span class="hora">${hace(a.fecha)}</span>
+            </div>
+            ${a.nombre && a.numero ? `<div class="estado-tag">+${esc(a.numero)}</div>` : ''}
+            <div class="texto">${resaltarPalabras(a.texto, a.palabras)}</div>
+            <div class="acciones">${wa}${botones}</div>
+          </div>`;
+        }).join('');
+        if (resaltar) { const el = document.getElementById('alerta-' + resaltar); if (el) el.scrollIntoView({ block: 'center' }); resaltar = null; }
+      } catch (e) {
+        $('#punto').classList.remove('vivo');
+      }
+    }
+
+    async function cambiar(id, estado) {
+      await api('/api/alertas/' + id, { method: 'PUT', body: JSON.stringify({ estado }) });
+      cargarAlertas();
+    }
+
+    $('#filtros').addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      filtro = b.dataset.estado;
+      document.querySelectorAll('#filtros button').forEach(x => x.classList.toggle('activo', x === b));
+      cargarAlertas();
+    });
+
+    // ---------- Pedidos ----------
+    const ESTADOS = { pendiente_pago: '💳 Falta método de pago', pendiente_transferencia: '🏦 Espera transferencia', pendiente_entrega_efectivo: '💵 Paga en efectivo', confirmado: '✅ Confirmado', entregado: '📦 Entregado', cancelado: '✕ Cancelado' };
+    async function cargarPedidos() {
+      const pedidos = await api('/api/pedidos');
+      $('#lista-pedidos').innerHTML = pedidos.length ? pedidos.map(p => {
+        const lineas = (Array.isArray(p.detalle) ? p.detalle : []).map(d =>
+          `<div class="pedido-linea">• ${esc(d.nombre)} × ${esc(d.cantidad)} — $${esc(d.subtotal)}${d.preferencias && d.preferencias.length ? ' <span class="estado-tag">(' + esc(d.preferencias.join(', ')) + ')</span>' : ''}</div>`).join('');
+        return `<div class="card">
+          <div class="fila"><span class="nombre">#${p.id} ${esc(p.nombre || ('+' + (p.numero_whatsapp || '')))}</span><span class="hora">${hace(p.fecha_creacion)}</span></div>
+          <div class="estado-tag">${ESTADOS[p.estado] || esc(p.estado)}${p.metodo_pago ? ' · ' + esc(p.metodo_pago) : ''}</div>
+          <div style="margin:8px 0">${lineas}</div>
+          ${p.recogida_hora || p.recogida_nombre ? `<div class="pedido-linea">🕓 ${esc(p.recogida_hora || '—')} · 👤 ${esc(p.recogida_nombre || '—')}</div>` : ''}
+          <div class="fila"><b>Total: $${esc(p.total)}</b>${p.numero_whatsapp ? `<a class="btn primario" style="margin-left:auto" href="https://wa.me/${esc(p.numero_whatsapp)}" target="_blank" rel="noopener">💬 WhatsApp</a>` : ''}</div>
+        </div>`;
+      }).join('') : '<div class="vacio">Aún no hay pedidos registrados por el bot.</div>';
+    }
+
+    // ---------- Ajustes ----------
+    function b64aUint8(b64) {
+      const pad = '='.repeat((4 - b64.length % 4) % 4);
+      const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+    }
+
+    async function estadoPush() {
+      const el = $('#estado-push');
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        el.innerHTML = '<span class="mal">Este navegador no soporta notificaciones.</span> Usa Chrome en Android e instala la app (⋮ → Instalar app).';
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub && Notification.permission === 'granted') {
+        el.innerHTML = '<span class="ok">✅ Notificaciones activas en este celular.</span>';
+        $('#btn-push').textContent = 'Volver a activar';
+        await api('/api/push/suscribir', { method: 'POST', body: JSON.stringify(sub) });
+      } else if (Notification.permission === 'denied') {
+        el.innerHTML = '<span class="mal">Bloqueaste las notificaciones.</span> Actívalas en Ajustes del celular → Apps → Chrome/Pedidos → Notificaciones.';
+      } else {
+        el.textContent = 'Aún no activas las notificaciones en este celular.';
+      }
+    }
+
+    $('#btn-push').onclick = async () => {
+      try {
+        const permiso = await Notification.requestPermission();
+        if (permiso !== 'granted') return estadoPush();
+        const { clave } = await api('/api/push/clave');
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe();
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aUint8(clave) });
+        await api('/api/push/suscribir', { method: 'POST', body: JSON.stringify(sub) });
+        estadoPush();
+      } catch (e) { alert('No se pudo activar: ' + e.message); }
+    };
+    $('#btn-probar-push').onclick = async () => {
+      const r = await api('/api/push/probar', { method: 'POST' });
+      alert(`Prueba enviada a ${r.resultado.push} celular(es).`);
+    };
+
+    async function estadoPersonal() {
+      const d = await api('/api/whatsapp-personal');
+      const el = $('#estado-personal'), qr = $('#qr');
+      qr.innerHTML = '';
+      if (!d.estado) { el.innerHTML = 'El servicio de WhatsApp personal no está corriendo.'; return; }
+      const viejo = d.actualizado && (Date.now() - new Date(d.actualizado)) > 120000;
+      if (d.estado === 'esperando_qr' && viejo) { el.innerHTML = '<span class="mal">El código expiró y el servicio no ha mandado uno nuevo.</span> Revisa que el contenedor <b>whatsapp-personal</b> esté corriendo.'; return; }
+      if (d.estado === 'conectado') el.innerHTML = `<span class="ok">✅ Conectado</span>${d.numero ? ' como +' + esc(d.numero) : ''}`;
+      else if (d.estado === 'esperando_qr' && d.qr) { el.innerHTML = '<b>Escanea este código con tu WhatsApp personal:</b>'; qr.innerHTML = `<img alt="Código QR" src="${esc(d.qr)}">`; }
+      else el.innerHTML = `<span class="mal">${esc(d.estado)}</span> ${esc(d.detalle || '')}`;
+    }
+
+    async function cargarPalabras() { $('#palabras').value = (await api('/api/palabras')).palabras; }
+    $('#btn-palabras').onclick = async () => {
+      try { const r = await api('/api/palabras', { method: 'PUT', body: JSON.stringify({ palabras: $('#palabras').value }) }); $('#palabras').value = r.palabras; alert('Guardado ✅'); }
+      catch (e) { alert('No se pudo guardar'); }
+    };
+    let tPrueba;
+    $('#prueba').oninput = () => {
+      clearTimeout(tPrueba);
+      tPrueba = setTimeout(async () => {
+        const t = $('#prueba').value.trim();
+        if (!t) return $('#resultado-prueba').textContent = '';
+        const r = await api('/api/probar-texto', { method: 'POST', body: JSON.stringify({ texto: t }) });
+        $('#resultado-prueba').innerHTML = r.palabras.length ? `<span class="ok">🔔 Avisaría</span> — detectó: ${esc(r.palabras.join(', '))}` : '<span class="mal">No avisaría</span>';
+      }, 300);
+    };
+
+    // ---------- Pestañas ----------
+    let tabActual = 'alertas';
+    function abrirTab(tab) {
+      tabActual = tab;
+      document.querySelectorAll('nav button').forEach(b => b.classList.toggle('activo', b.dataset.tab === tab));
+      ['alertas', 'pedidos', 'ajustes'].forEach(t => $('#tab-' + t).classList.toggle('oculto', t !== tab));
+      if (tab === 'alertas') cargarAlertas();
+      if (tab === 'pedidos') cargarPedidos();
+      if (tab === 'ajustes') { estadoPush(); estadoPersonal(); cargarPalabras(); }
+    }
+    document.querySelector('nav').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) abrirTab(b.dataset.tab); });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js');
+      navigator.serviceWorker.addEventListener('message', () => cargarAlertas());
+    }
+
+    setInterval(() => {
+      if (document.hidden) return;
+      if (tabActual === 'alertas') cargarAlertas();
+      if (tabActual === 'ajustes') estadoPersonal();
+    }, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && tabActual === 'alertas') cargarAlertas(); });
+
+    abrirTab(new URLSearchParams(location.search).get('tab') || 'alertas');
+  </script>
+</body>
+</html>

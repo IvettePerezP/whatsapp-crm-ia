@@ -6,12 +6,27 @@ y método de pago, manda campañas de "mensaje del día" en lotes controlados (s
 arriesgar el número por spam), y trae un panel web para editar precios/disponibilidad
 que se refleja al instante en las respuestas automáticas.
 
+**Nuevo:**
+- 🔔 **App de Pedidos** (`pedidos/`): una app aparte, instalable en tu Android, que te
+  manda una **notificación al instante** cuando un mensaje de WhatsApp trae palabras como
+  *carne, precio, pedido, kilo, bistec, cuánto cuesta…* — tanto del **número de negocio**
+  como de tu **número personal**.
+- 📣 **Publicación automática diaria** de ofertas y promociones en **Facebook** y
+  **WhatsApp**, con una **foto distinta cada día** (rotan solas).
+
 ## Por qué Meta Cloud API (y no Evolution/Baileys)
 
 Es la API oficial: más estable, sin riesgo de que WhatsApp banee el número por usar
 un cliente no oficial. El costo es que **no puede publicar Estados de WhatsApp** y
 **no puede mandar texto libre a quien no te haya escrito en las últimas 24h** — por
 eso las campañas de difusión usan **plantillas pre-aprobadas por Meta**, no texto libre.
+
+**Excepción: tu número personal.** Meta no ofrece API para números personales, así que
+el servicio `whatsapp-personal/` se conecta como *dispositivo vinculado* (como WhatsApp
+Web). Para reducir al mínimo el riesgo, **solo lee** los mensajes que te llegan para
+avisarte — nunca contesta ni envía nada desde tu número personal. Aun así es un cliente
+no oficial: si no quieres ese riesgo, detén ese contenedor
+(`docker compose stop whatsapp-personal`) y todo lo demás sigue funcionando.
 
 ## Estructura del proyecto
 
@@ -37,12 +52,20 @@ whatsapp-crm-meta/
 │   ├── workflow5_metodo_pago.json
 │   ├── workflow6_campana_difusion.json
 │   └── workflow7_recogida.json
-└── webapp/
-    ├── app.py
-    ├── requirements.txt
-    ├── Dockerfile
-    ├── templates/index.html
-    └── static/uploads/   (fotos de cortes subidas desde el panel, persistentes)
+├── webapp/                (panel de inventario + publicación automática)
+│   ├── app.py
+│   ├── promociones.py     (elige la foto del día y publica en Facebook/WhatsApp)
+│   ├── publicador.py      (corre solo cada día a la hora configurada)
+│   ├── templates/index.html
+│   └── static/uploads/    (fotos subidas desde el panel, persistentes)
+├── pedidos/               (App de Pedidos: avisos al celular por palabras clave)
+│   ├── app.py             (webhook de Meta, alertas, notificaciones push)
+│   ├── detector.py        (palabras clave, sin importar acentos/mayúsculas)
+│   ├── notificador.py     (push al celular, ntfy, WhatsApp al dueño)
+│   └── templates/index.html
+├── whatsapp-personal/     (lee tu WhatsApp personal como dispositivo vinculado)
+├── migraciones.sql        (tablas nuevas; se aplican solas al arrancar)
+└── desplegar.sh           (instala/actualiza todo en el VPS con un comando)
 ```
 
 ## PASO A PASO DESDE CERO
@@ -81,18 +104,25 @@ docker compose up -d
 Esto levanta Postgres (con `schema.sql` aplicado automáticamente), n8n en el puerto
 5678, y la webapp en el puerto 5000.
 
-### 4. Conecta el webhook de Meta a n8n
-- Importa primero `workflow0_webhook_verificacion.json` en n8n y actívalo.
-- En Meta Developers → WhatsApp → Configuration → Webhook: pon la URL pública de tu
-  n8n (`https://tu-dominio.com/webhook/meta-webhook`) y el mismo `META_VERIFY_TOKEN`
-  que pusiste en tu `.env`.
+### 4. Conecta el webhook de Meta a la App de Pedidos
+El webhook de Meta ahora llega a la **App de Pedidos**, que revisa las palabras clave,
+te avisa, y **reenvía el mensaje a n8n** para que el bot con IA conteste igual que antes.
+- En Meta Developers → WhatsApp → Configuration → Webhook pon:
+  `https://TU_PEDIDOS_DOMAIN/webhook/meta` y el mismo `META_VERIFY_TOKEN` del `.env`.
 - Suscríbete al campo `messages`.
+- (Recomendado) Copia el **App secret** (App → Configuración → Básica) a
+  `META_APP_SECRET` en el `.env` para rechazar webhooks falsos.
 
-Si aún no tienes dominio público, usa `ngrok` para pruebas: `ngrok http 5678` y usa
-esa URL temporal en el webhook.
+`workflow0_webhook_verificacion.json` ya no es necesario (la App de Pedidos responde
+la verificación de Meta). Los workflows 2 y 3 ahora escuchan en rutas separadas
+(`meta-webhook-catalogo` y `meta-webhook-clientes`): antes compartían la misma ruta y
+n8n solo permite activar uno de los dos.
 
 ### 5. Importa el resto de los workflows
-En n8n (`http://localhost:5678`): menú (☰) → Import from File → uno por uno, del 0 al 7.
+En n8n (`http://localhost:5678`): menú (☰) → Import from File → uno por uno, del 1 al 7.
+Si ya los tenías importados, **bórralos y vuelve a importarlos**: se corrigieron los
+cuerpos JSON (los mensajes con saltos de línea o comillas rompían el envío a Meta y a
+Gemini) y la campaña ahora usa la plantilla y la foto del día que prepara el panel.
 Activa cada uno (toggle arriba a la derecha). Configura las credenciales de Postgres
 en los nodos que lo pidan (host: `postgres`, mismas del `.env`).
 
@@ -148,9 +178,10 @@ necesita estar en un servidor accesible por internet (Render, un VPS, etc.), no 
    → Páginas conectadas → Generar token de acceso de página (permanente, no de 24h).
 2. Copia el **ID de tu página** y el **token** a tu `.env`:
    `FACEBOOK_PAGE_ID` y `FACEBOOK_PAGE_ACCESS_TOKEN`.
-3. Ahora, cada vez que guardes el "Mensaje del día" desde el panel web, se publica
-   automáticamente como post en tu página de Facebook, además de quedar listo para
-   la campaña de WhatsApp del Workflow 6.
+3. Cuando das **"▶ Publicar a clientes"** en el panel, el mensaje se publica en tu
+   Página de Facebook (con foto) y queda listo para la campaña de WhatsApp del
+   Workflow 6. "Solo guardar" ya **no** publica nada.
+4. Además, la **publicación automática diaria** (paso 15) publica sola cada día.
 
 ### 11. Despliega n8n (y todo el stack) en un VPS con HTTPS real
 
@@ -165,9 +196,15 @@ automáticos gratis (Caddy + Let's Encrypt).
 
 **b) Consigue un dominio gratis apuntando a tu VPS**
 - Entra a `duckdns.org`, inicia sesión con GitHub/Google.
-- Crea dos subdominios, ej. `n8n-minegocio` y `panel-minegocio`.
+- Crea tres subdominios, ej. `n8n-minegocio`, `panel-minegocio` y `pedidos-minegocio`.
 - En cada uno, pon la IP de tu VPS y dale "update ip". Ya tienes:
-  `n8n-minegocio.duckdns.org` y `panel-minegocio.duckdns.org`.
+  `n8n-minegocio.duckdns.org`, `panel-minegocio.duckdns.org` y
+  `pedidos-minegocio.duckdns.org` (van en `N8N_DOMAIN`, `WEBAPP_DOMAIN` y `PEDIDOS_DOMAIN`).
+
+> **Atajo:** en el VPS puedes hacer todo lo de abajo (d, e, f) con un solo comando:
+> `curl -fsSL https://raw.githubusercontent.com/IvyGrey22/whatsapp-crm-ia/master/desplegar.sh | bash`
+> La primera vez crea el `.env` con contraseñas aleatorias y te pide llenarlo; córrelo
+> otra vez y levanta todo.
 
 **c) Conéctate a tu VPS**
 ```bash
@@ -223,9 +260,63 @@ git push
 Y en el VPS (por SSH):
 ```bash
 cd whatsapp-crm-ia
-git pull
-docker compose up -d --build
+./desplegar.sh
 ```
+(hace `git pull` + `docker compose up -d --build`; las tablas nuevas se crean solas).
+
+### 13. App de Pedidos (avisos al celular)
+1. En tu Android abre `https://TU_PEDIDOS_DOMAIN` en **Chrome** (usuario y contraseña:
+   `PANEL_USUARIO` / `PANEL_PASSWORD` del `.env`).
+2. ⋮ → **Instalar app**. Te queda un ícono rojo con una campana: "Pedidos".
+3. Ábrela → **Ajustes** → **Activar notificaciones** → Permitir → **Enviar prueba**.
+4. Listo: cuando un cliente escriba algo como *"¿a cómo el kilo de bistec?"* o
+   *"quiero hacer un pedido"*, te llega la notificación. Al tocarla se abre el aviso con
+   las palabras resaltadas y un botón **💬 Responder** que abre el chat en WhatsApp.
+5. Marca cada aviso como **En proceso**, **Atendido** o **No es pedido**.
+6. En **Ajustes → Palabras** puedes agregar o quitar palabras (separadas por comas) y
+   probar un mensaje para ver si avisaría. Cantidades como "2 kg" o "medio kilo"
+   siempre avisan.
+7. Para no llenarte de avisos, si el mismo cliente manda varios mensajes seguidos solo
+   te llega 1 notificación cada `NOTIF_ESPERA_MIN` minutos (todos quedan en la lista).
+8. Opcional: `NTFY_TOPIC` (app gratis *ntfy*) o `NOTIFICAR_WHATSAPP_DUENO=true` para
+   recibir el aviso también por esos canales.
+
+La pestaña **Pedidos** muestra los pedidos completos que registró el bot (Workflow 4).
+
+### 14. Conecta tu WhatsApp personal (opcional)
+1. Abre la App de Pedidos → **Ajustes** → sección **WhatsApp personal**: aparece un QR.
+2. En tu celular: WhatsApp → ⋮ → **Dispositivos vinculados** → **Vincular dispositivo**
+   → escanea el QR.
+3. Desde ese momento, los mensajes de tu número personal con palabras clave también te
+   avisan (con etiqueta **Personal**). Los grupos se ignoran (`INCLUIR_GRUPOS=false`).
+4. Si cierras la sesión desde el celular, te llega un aviso y aparece un QR nuevo.
+
+> Funciona igual si tu "número personal" es el mismo que usas para el negocio en la app
+> WhatsApp Business del celular.
+
+### 15. Publicación automática diaria (Facebook + WhatsApp)
+En el panel, sección **🤖 Publicación automática diaria**:
+1. Activa **Publicar automáticamente**, elige la **hora** y los canales (Facebook /
+   WhatsApp) y da **Guardar**.
+2. En **📸 Fotos para promociones** sube varias fotos (cortes, vitrina, ofertas). Cada
+   día se usa **la foto que lleva más tiempo sin publicarse**, así siempre cambia. Puedes
+   **pausar** o borrar fotos. Si no subes ninguna, se usan las fotos de los productos.
+3. A la hora indicada el contenedor `publicador`:
+   - arma el texto con los productos disponibles (las ofertas 🔥 primero),
+   - publica **foto + texto** en tu Página de Facebook,
+   - deja la difusión de WhatsApp en cola; el Workflow 6 la manda en lotes de 20 cada
+     40 min a los contactos con opt-in,
+   - te manda una notificación a la App de Pedidos con el resultado.
+4. **▶ Publicar ahora** lo hace en el momento (útil para probar). Abajo ves el historial.
+
+**Para que la foto también llegue por WhatsApp:** crea en Meta una plantilla de
+Marketing con **encabezado de tipo Imagen** y el mismo cuerpo de 3 variables (ej.
+`promo_diaria`), espera la aprobación y en el `.env` pon
+`META_PLANTILLA_PROMO=promo_diaria` y `META_PLANTILLA_CON_IMAGEN=true`. Sin eso se manda
+la plantilla de solo texto `mensaje_diario`.
+
+> Meta **no permite publicar Estados de WhatsApp por API**; por eso la "publicación" en
+> WhatsApp es la difusión a tus contactos con opt-in.
 
 ## Flujo completo del negocio
 1. Workflow 1 (8am) → pide catálogo al dueño.
@@ -245,3 +336,6 @@ docker compose up -d --build
    "🕓 Hora: 5 pm, 👤 A nombre de: Juan".
 10. El dueño recibe **notificaciones tipo canal** de cada pedido: qué cortes, con qué
     preparación, método de pago, total, cliente, hora y nombre de recogida.
+11. Cualquier mensaje (negocio o personal) con palabras de pedido → **notificación
+    inmediata** en la App de Pedidos.
+12. Cada día, a la hora elegida → ofertas con **foto nueva** en Facebook y WhatsApp.

@@ -1,11 +1,17 @@
-# Panel web (Flask) — instalable como PWA en Android
-${WEBAPP_DOMAIN} {
+# Panel web (Flask) — inventario, fotos y publicación automática
+{$WEBAPP_DOMAIN} {
 	reverse_proxy webapp:5000
 	encode gzip
 }
 
+# App de Pedidos — avisos al celular + webhook de Meta (/webhook/meta)
+{$PEDIDOS_DOMAIN} {
+	reverse_proxy pedidos:5000
+	encode gzip
+}
+
 # n8n (orquestador de agentes Gemini y WhatsApp)
-${N8N_DOMAIN} {
+{$N8N_DOMAIN} {
 	reverse_proxy n8n:5678
 	encode gzip
 }

@@ -12,6 +12,7 @@ Guía paso a paso para poner el proyecto en producción en un VPS
 - [ ] Dominios DuckDNS creados:
   - `n8n.TUDOMINIO.duckdns.org`
   - `panel.TUDOMINIO.duckdns.org`
+  - `pedidos.TUDOMINIO.duckdns.org` (App de Pedidos + webhook de Meta)
 - [ ] Cuenta de Meta para Developers (app WhatsApp Cloud API)
   - Token de acceso permanente
   - ID del número de teléfono
@@ -101,7 +102,7 @@ Comprobar en el navegador:
 1. Abrir https://n8n.TUDOMINIO.duckdns.org
 2. Crear el usuario administrador inicial
 3. Importar los workflows de la carpeta `workflows/` **en este orden** (n8n → Import
-   from File): 00, 01, 02, 03, 04, 05, 06, 07. El 03 enlaza a los sub-flujos 04, 05 y
+   from File): 01, 02, 03, 04, 05, 06, 07 (el 00 ya no hace falta). El 03 enlaza a los sub-flujos 04, 05 y
    07 por nombre, así que deben importarse **todos** antes de activar el 03.
 4. Los prompts ya se leen automáticamente desde la carpeta `prompts/` montada como
    volumen (`/prompts`) — no requiere configuración extra.
@@ -117,14 +118,15 @@ Comprobar en el navegador:
 
 En Meta for Developers → WhatsApp → Configuration:
 
-- Callback URL: `https://n8n.TUDOMINIO.duckdns.org/webhook/whatsapp` (o la ruta que use el workflow `workflow0_webhook_verificacion`)
+- Callback URL: `https://pedidos.TUDOMINIO.duckdns.org/webhook/meta` (la App de Pedidos avisa y reenvía a n8n)
 - Verify Token: el valor de `META_VERIFY_TOKEN` del `.env`
 - Suscribir el mensaje `messages`
 
 Con `curl` local del VPS probar el webhook antes de apuntar Meta:
 
 ```bash
-curl -I https://n8n.TUDOMINIO.duckdns.org/webhook/whatsapp
+curl "https://pedidos.TUDOMINIO.duckdns.org/webhook/meta?hub.mode=subscribe&hub.verify_token=TU_META_VERIFY_TOKEN&hub.challenge=ok"
+# debe responder: ok
 ```
 
 ---
@@ -179,7 +181,12 @@ crea en Meta for Developers → WhatsApp → Message Templates una plantilla tip
 - [ ] Guardar un "mensaje del día" y verificar el post en Facebook
 - [ ] Con plantilla aprobada, dar **"Publicar a clientes"** y verificar la difusión en
       lotes de 20 / 40 min solo a contactos con opt-in
-- [ ] Comprobar HTTPS en ambos subdominios (candado válido)
+- [ ] Comprobar HTTPS en los tres subdominios (candado válido)
+- [ ] Instalar la App de Pedidos en el Android, activar notificaciones y "Enviar prueba"
+- [ ] Escribir "¿cuánto el kilo de bistec?" al número del negocio → llega la notificación
+- [ ] (Opcional) Vincular el WhatsApp personal con el QR de Ajustes y probar igual
+- [ ] Subir fotos de promoción, "▶ Publicar ahora" y ver el post con foto en Facebook
+- [ ] Al día siguiente, revisar el historial de la publicación automática
 
 ---
 

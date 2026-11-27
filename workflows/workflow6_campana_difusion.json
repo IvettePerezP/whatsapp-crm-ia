@@ -2,66 +2,398 @@
   "name": "06 - Campana de difusion por lotes (mensaje del dia) - ANTIBANEO",
   "nodes": [
     {
-      "parameters": { "rule": { "interval": [ { "field": "cronExpression", "expression": "*/10 * * * *" } ] } },
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/10 * * * *"
+            }
+          ]
+        }
+      },
       "name": "Cron cada 10 min (busca pendientes)",
       "type": "n8n-nodes-base.cron",
       "typeVersion": 1,
-      "position": [60, 300]
+      "position": [
+        60,
+        300
+      ]
     },
-    { "parameters": { "operation": "executeQuery", "query": "SELECT COUNT(*) AS n FROM mensaje_dia WHERE usado = false AND en_proceso = false;" }, "name": "Contar pendientes", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [220, 300] },
-    { "parameters": { "conditions": { "number": [ { "value1": "={{ $json.n }}", "operation": "greaterThan", "value2": 0 } ] } }, "name": "IF hay pendientes?", "type": "n8n-nodes-base.if", "typeVersion": 1, "position": [380, 300] },
-    { "parameters": { "operation": "executeQuery", "query": "SELECT id, dia_semana, cuerpo_ofertas FROM mensaje_dia WHERE usado = false AND en_proceso = false ORDER BY fecha_creacion ASC LIMIT 1;" }, "name": "Buscar mensaje pendiente", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [540, 220] },
-    { "parameters": { "operation": "executeQuery", "query": "UPDATE mensaje_dia SET en_proceso = true WHERE id = {{ $node[\"Buscar mensaje pendiente\"].json.id }};" }, "name": "Marcar en proceso", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [540, 300] },
-    { "parameters": { "operation": "executeQuery", "query": "SELECT valor FROM configuracion WHERE clave = 'direccion_negocio';" }, "name": "Obtener direccion", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [540, 180] },
-    { "parameters": { "operation": "executeQuery", "query": "SELECT cd.numero_whatsapp, cd.nombre\nFROM contactos_difusion cd\nWHERE cd.activo = true AND cd.opt_in = true\nAND cd.numero_whatsapp NOT IN (SELECT numero_whatsapp FROM contactos_excluidos);" }, "name": "Obtener contactos (opt-in, sin excluidos)", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [540, 420] },
-    { "parameters": { "batchSize": 20, "options": {} }, "name": "Dividir en lotes de 20", "type": "n8n-nodes-base.splitInBatches", "typeVersion": 3, "position": [700, 300] },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COUNT(*) AS n FROM mensaje_dia WHERE usado = false AND en_proceso = false;"
+      },
+      "name": "Contar pendientes",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.n }}",
+              "operation": "greaterThan",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "name": "IF hay pendientes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        380,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, dia_semana, cuerpo_ofertas, plantilla_json FROM mensaje_dia WHERE usado = false AND en_proceso = false ORDER BY fecha_creacion ASC LIMIT 1;"
+      },
+      "name": "Buscar mensaje pendiente",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        540,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mensaje_dia SET en_proceso = true WHERE id = {{ $node[\"Buscar mensaje pendiente\"].json.id }};"
+      },
+      "name": "Marcar en proceso",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT valor FROM configuracion WHERE clave = 'direccion_negocio';"
+      },
+      "name": "Obtener direccion",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        540,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT cd.numero_whatsapp, cd.nombre\nFROM contactos_difusion cd\nWHERE cd.activo = true AND cd.opt_in = true\nAND cd.numero_whatsapp NOT IN (SELECT numero_whatsapp FROM contactos_excluidos);"
+      },
+      "name": "Obtener contactos (opt-in, sin excluidos)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        540,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 20,
+        "options": {}
+      },
+      "name": "Dividir en lotes de 20",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        700,
+        300
+      ]
+    },
     {
       "parameters": {
         "url": "https://graph.facebook.com/v20.0/{{ $env.META_PHONE_NUMBER_ID }}/messages",
-        "method": "POST", "sendHeaders": true,
-        "headerParameters": { "parameters": [ { "name": "Authorization", "value": "Bearer {{ $env.META_ACCESS_TOKEN }}" }, { "name": "Content-Type", "value": "application/json" } ] },
-        "sendBody": true, "specifyBody": "json",
-        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $json.numero_whatsapp }}\",\n  \"type\": \"template\",\n  \"template\": {\n    \"name\": \"mensaje_diario\",\n    \"language\": { \"code\": \"es_MX\" },\n    \"components\": [\n      {\n        \"type\": \"body\",\n        \"parameters\": [\n          { \"type\": \"text\", \"text\": \"{{ $node[\"Buscar mensaje pendiente\"].json.dia_semana }}\" },\n          { \"type\": \"text\", \"text\": \"{{ $node[\"Buscar mensaje pendiente\"].json.cuerpo_ofertas }}\" },\n          { \"type\": \"text\", \"text\": \"{{ $node[\"Obtener direccion\"].json.valor }}\" }\n        ]\n      }\n    ]\n  }\n}"
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{ $env.META_ACCESS_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.numero_whatsapp, type: 'template', template: $node[\"Buscar mensaje pendiente\"].json.plantilla_json || { name: 'mensaje_diario', language: { code: 'es_MX' }, components: [ { type: 'body', parameters: [ { type: 'text', text: String($node[\"Buscar mensaje pendiente\"].json.dia_semana) }, { type: 'text', text: String($node[\"Buscar mensaje pendiente\"].json.cuerpo_ofertas).split('\\n').map(l => l.trim()).filter(l => l).join(' | ') }, { type: 'text', text: String($node[\"Obtener direccion\"].json.valor || 'nuestra tienda') } ] } ] } }) }}"
       },
-      "name": "Enviar plantilla mensaje_diario", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2, "position": [860, 220],
+      "name": "Enviar plantilla mensaje_diario",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        860,
+        220
+      ],
       "onError": "continueRegularOutput"
     },
     {
       "parameters": {
         "functionCode": "// Manejo de errores de Meta para evitar ráfagas y bans.\nconst resp = $input.first().json;\nif (resp.error) {\n  const code = resp.error.code;\n  if (code === 429) {\n    return [{ json: { estado: 'rate_limit', numero_whatsapp: $json.numero_whatsapp } }];\n  }\n  if (code === 130472 || code === 131026) {\n    return [{ json: { estado: 'numero_invalido', numero_whatsapp: $json.numero_whatsapp } }];\n  }\n  return [{ json: { estado: 'error', numero_whatsapp: $json.numero_whatsapp, error: resp.error } }];\n}\nreturn [{ json: { estado: 'enviado', numero_whatsapp: $json.numero_whatsapp, mensaje_id: $node['Buscar mensaje pendiente'].json.id } }];"
       },
-      "name": "Analizar respuesta Meta", "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [1020, 220]
+      "name": "Analizar respuesta Meta",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1020,
+        220
+      ]
     },
     {
       "parameters": {
-        "conditions": { "string": [ { "value1": "={{ $json.estado }}", "value2": "rate_limit", "operation": "equal" } ] }
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.estado }}",
+              "value2": "rate_limit",
+              "operation": "equal"
+            }
+          ]
+        }
       },
       "name": "IF rate limit?",
-      "type": "n8n-nodes-base.if", "typeVersion": 1, "position": [1180, 180]
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        180
+      ]
     },
     {
       "parameters": {
         "functionCode": "throw new Error('RATE_LIMIT: pausar campaña 1 hora antes de reintentar');"
       },
-      "name": "Abortar por rate limit", "type": "n8n-nodes-base.function", "typeVersion": 1, "position": [1360, 100]
+      "name": "Abortar por rate limit",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1360,
+        100
+      ]
     },
-    { "parameters": { "operation": "executeQuery", "query": "INSERT INTO campana_envios (campana_id, numero_whatsapp, lote, enviado, fecha_envio)\nVALUES ('catalogo-{{ $node[\"Buscar mensaje pendiente\"].json.id }}', '{{ $json.numero_whatsapp }}', {{ $runIndex }}, {{ $json.estado == 'enviado' }}, now());" }, "name": "Registrar envio", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [1360, 260] },
-    { "parameters": { "amount": 40, "unit": "minutes" }, "name": "Esperar 40 min entre lotes", "type": "n8n-nodes-base.wait", "typeVersion": 1, "position": [1520, 260] },
-    { "parameters": { "operation": "executeQuery", "query": "UPDATE mensaje_dia SET usado = true, en_proceso = false WHERE id = {{ $node[\"Buscar mensaje pendiente\"].json.id }};" }, "name": "Marcar mensaje como enviado", "type": "n8n-nodes-base.postgres", "typeVersion": 2, "position": [540, 520] }
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO campana_envios (campana_id, numero_whatsapp, lote, enviado, fecha_envio)\nVALUES ('catalogo-{{ $node[\"Buscar mensaje pendiente\"].json.id }}', '{{ $json.numero_whatsapp }}', {{ $runIndex }}, {{ $json.estado == 'enviado' }}, now());"
+      },
+      "name": "Registrar envio",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 40,
+        "unit": "minutes"
+      },
+      "name": "Esperar 40 min entre lotes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mensaje_dia SET usado = true, en_proceso = false WHERE id = {{ $node[\"Buscar mensaje pendiente\"].json.id }};"
+      },
+      "name": "Marcar mensaje como enviado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        540,
+        520
+      ]
+    }
   ],
   "connections": {
-    "Cron cada 10 min (busca pendientes)": { "main": [[ { "node": "Contar pendientes", "type": "main", "index": 0 } ]] },
-    "Contar pendientes": { "main": [[ { "node": "IF hay pendientes?", "type": "main", "index": 0 } ]] },
-    "IF hay pendientes?": { "main": [ [ { "node": "Buscar mensaje pendiente", "type": "main", "index": 0 } ] ] },
-    "Buscar mensaje pendiente": { "main": [[ { "node": "Marcar en proceso", "type": "main", "index": 0 } ]] },
-    "Marcar en proceso": { "main": [[ { "node": "Obtener direccion", "type": "main", "index": 0 }, { "node": "Obtener contactos (opt-in, sin excluidos)", "type": "main", "index": 0 } ]] },
-    "Obtener direccion": { "main": [[ { "node": "Dividir en lotes de 20", "type": "main", "index": 0 } ]] },
-    "Obtener contactos (opt-in, sin excluidos)": { "main": [[ { "node": "Dividir en lotes de 20", "type": "main", "index": 0 } ]] },
-    "Dividir en lotes de 20": { "main": [ [ { "node": "Enviar plantilla mensaje_diario", "type": "main", "index": 0 } ], [ { "node": "Marcar mensaje como enviado", "type": "main", "index": 0 } ] ] },
-    "Enviar plantilla mensaje_diario": { "main": [[ { "node": "Analizar respuesta Meta", "type": "main", "index": 0 } ]] },
-    "Analizar respuesta Meta": { "main": [[ { "node": "IF rate limit?", "type": "main", "index": 0 } ]] },
-    "IF rate limit?": { "main": [ [ { "node": "Abortar por rate limit", "type": "main", "index": 0 } ], [ { "node": "Registrar envio", "type": "main", "index": 0 } ] ] },
-    "Registrar envio": { "main": [[ { "node": "Esperar 40 min entre lotes", "type": "main", "index": 0 } ]] },
-    "Esperar 40 min entre lotes": { "main": [[ { "node": "Dividir en lotes de 20", "type": "main", "index": 0 } ]] }
+    "Cron cada 10 min (busca pendientes)": {
+      "main": [
+        [
+          {
+            "node": "Contar pendientes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contar pendientes": {
+      "main": [
+        [
+          {
+            "node": "IF hay pendientes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF hay pendientes?": {
+      "main": [
+        [
+          {
+            "node": "Buscar mensaje pendiente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar mensaje pendiente": {
+      "main": [
+        [
+          {
+            "node": "Marcar en proceso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar en proceso": {
+      "main": [
+        [
+          {
+            "node": "Obtener direccion",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Obtener contactos (opt-in, sin excluidos)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener direccion": {
+      "main": [
+        [
+          {
+            "node": "Dividir en lotes de 20",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener contactos (opt-in, sin excluidos)": {
+      "main": [
+        [
+          {
+            "node": "Dividir en lotes de 20",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dividir en lotes de 20": {
+      "main": [
+        [
+          {
+            "node": "Enviar plantilla mensaje_diario",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Marcar mensaje como enviado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar plantilla mensaje_diario": {
+      "main": [
+        [
+          {
+            "node": "Analizar respuesta Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analizar respuesta Meta": {
+      "main": [
+        [
+          {
+            "node": "IF rate limit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF rate limit?": {
+      "main": [
+        [
+          {
+            "node": "Abortar por rate limit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Registrar envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar envio": {
+      "main": [
+        [
+          {
+            "node": "Esperar 40 min entre lotes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 40 min entre lotes": {
+      "main": [
+        [
+          {
+            "node": "Dividir en lotes de 20",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   }
 }
