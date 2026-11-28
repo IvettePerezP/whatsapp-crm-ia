@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Despliegue / actualización en el VPS (Ubuntu) con un solo comando:
 #
-#   curl -fsSL https://raw.githubusercontent.com/IvyGrey22/whatsapp-crm-ia/master/desplegar.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/IvettePerezP/whatsapp-crm-ia/master/desplegar.sh | bash
 #   (o, si ya clonaste el repo:  ./desplegar.sh)
 #
 # - Instala Docker si falta.
@@ -11,7 +11,7 @@
 # - Construye y levanta todo (Postgres, n8n, panel, pedidos, publicador, WhatsApp personal, Caddy).
 set -euo pipefail
 
-REPO="${REPO:-https://github.com/IvyGrey22/whatsapp-crm-ia.git}"
+REPO="${REPO:-https://github.com/IvettePerezP/whatsapp-crm-ia.git}"
 DIR="${DIR:-$HOME/whatsapp-crm-ia}"
 
 if ! command -v docker >/dev/null 2>&1; then

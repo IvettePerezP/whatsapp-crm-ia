@@ -202,7 +202,7 @@ automáticos gratis (Caddy + Let's Encrypt).
   `pedidos-minegocio.duckdns.org` (van en `N8N_DOMAIN`, `WEBAPP_DOMAIN` y `PEDIDOS_DOMAIN`).
 
 > **Atajo:** en el VPS puedes hacer todo lo de abajo (d, e, f) con un solo comando:
-> `curl -fsSL https://raw.githubusercontent.com/IvyGrey22/whatsapp-crm-ia/master/desplegar.sh | bash`
+> `curl -fsSL https://raw.githubusercontent.com/IvettePerezP/whatsapp-crm-ia/master/desplegar.sh | bash`
 > La primera vez crea el `.env` con contraseñas aleatorias y te pide llenarlo; córrelo
 > otra vez y levanta todo.
 
